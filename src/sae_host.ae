@@ -7195,6 +7195,28 @@ raster_page_free_(p: *Page) {
     list.free(p.rasters)
 }
 
+// A raster given back before its page goes (a freed gfx scene's view): its
+// element shows nothing from now on, and its pixels leave the page's
+// budget. The element stays in its scene, so a page that makes a new scene
+// and view at each window size clears the old one away itself.
+raster_give_back_(p: *Page, node: ptr) {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    l = raster_list_(p)
+    i = list.size(l) - 1
+    while i >= 0 {
+        rv, _ = list.get(l, i)
+        r = rv as *PageRaster
+        if r.ctx == p.ctx && r.node == node {
+            vg.image_pixels(node, null, 0, 0)
+            if r.pix != null { free(r.pix) }
+            list.list_remove(l, i)
+            heap.free(r)
+            return
+        }
+        i = i - 1
+    }
+}
+
 // "" when a w x h raster of `bytes` more fits the page, else the refusal.
 raster_refusal_(p: *Page, what: string, w: int, h: int, bytes: int) -> string {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
@@ -7415,7 +7437,7 @@ struct GfxScene {
     dead: string     // why it is not drawn ("" while it is): no helper here, or the helper went
     lost: int        // 1: the helper went while it drew; gfx.submit throws dead
     view: ptr        // its gfx.view's image node, or null
-    pix: ptr         // that node's pixels (the page's raster, freed with the page's rasters)
+    pix: ptr         // that node's pixels (the page's raster: freed by gfx.free, else with the page's rasters)
     inflight: int    // 1 while a picture is asked for and has not come
     since: long      // when that ask was sent (0 until the tick sends it)
     dirty: int       // 1: a batch came while a picture was in flight; one more is asked for
@@ -7733,7 +7755,7 @@ sae_gfx_stats(p: *Page, this_val: int, argv: int) -> int {
 
 // gfx.free(scene): the scene and everything it holds, now.
 sae_gfx_free(p: *Page, this_val: int, argv: int) -> int {
-    seal except Browser, arg_int_, gfx_scene_drop_, gfx_scene_of_, gfx_unlive_, list, quickjs
+    seal except Browser, arg_int_, gfx_scene_drop_, gfx_scene_of_, gfx_unlive_, list, quickjs, raster_give_back_
     ctx = p.ctx
     argc = quickjs.arg_count(ctx, argv)
     s = gfx_scene_of_(p, arg_int_(ctx, argv, argc, 0, 0))
@@ -7748,6 +7770,7 @@ sae_gfx_free(p: *Page, this_val: int, argv: int) -> int {
         }
         i = i + 1
     }
+    if s.view != null { raster_give_back_(p, s.view) }
     gfx_unlive_(p.browser as *Browser, s)
     gfx_scene_drop_(s)
     return 0

@@ -519,6 +519,7 @@ main() {
             spec.assert_true(b.wait_for_console("gfx after the refusals frame 2: meshes 1, vertices 8, triangles 12, draws 2, batches 2, drawn false"), "the refusals changed nothing")
             spec.assert_true(b.wait_for_console("gfx a fifth scene: gfx.scene(w, h): a page has at most 4 scenes"), "four scenes a page")
             spec.assert_true(b.wait_for_console("gfx stats of a freed scene: gfx.stats(scene): scene is not a gfx.scene of this page"), "a freed scene is gone")
+            spec.assert_true(b.wait_for_console("gfx views given back: 3 made"), "a freed scene's view gives its pixels back to the page's budget")
             // The budget is the page's: loaded again, it has its four scenes back.
             go_home("home from gfx, the first time")
             b.navigate(b.test_url("/gfx"))

@@ -832,7 +832,7 @@ const scene = gfx.scene(640, 480);             // at most 4 a page, 4096 px each
 vg.scene("0 0 640 480", 640, 480) { gfx.view(scene); }   // where its pictures show
 gfx.submit(scene, batch);                      // a Uint8Array: the frame's ONE batch
 gfx.stats(scene);                              // { frame, meshes, draws, bytes, drawn, pictures, picture_frame, draw_ms, frame_ms, error, ... }
-gfx.free(scene);                               // or leave it: a page's scenes go with the page
+gfx.free(scene);                               // its view goes blank, its pixels back to the page; or leave it: a page's scenes go with the page
 ```
 
 A page describes its 3D frame in one buffer a frame, in ae3d's
@@ -854,7 +854,11 @@ comes a tick or more later, and `gfx.stats` says when (`drawn`,
 starts a new one. No process sandbox can hold a GL driver yet
 (`docs/gpu-pages.md`, "Containment"), so the helper runs only when sae is
 started with `--uncontained-gfx`, and says so; without it scenes are checked
-and counted, not drawn. `site/gfx.ts`; `tests/spec_nav.ae`'s "gfx";
+and counted, not drawn. A scene's size is fixed when it is made, so a page that follows the
+window (`ui.on_resize`) frees it and makes another, with a new
+`gfx.view` in the same `vg.scene` (`vg.into`, `vg.resize`); the freed
+scene's view gives its pixels back to the page's 32 MB of rasters
+(three.js's `sae-port/cube/page`). `site/gfx.ts`; `tests/spec_nav.ae`'s "gfx";
 `tests/spec_gfx_service.ae`.
 
 ### App mode: a folder of pages as an installable app

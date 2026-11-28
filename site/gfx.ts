@@ -68,4 +68,20 @@ for (const s of more) gfx.free(s);
 gfx.free(scene);
 refused("stats of a freed scene", () => gfx.stats(scene));
 
+// A view's pixels go back with its scene: three 2048x2048 views, 16 MB each
+// against the page's 32 MB of rasters, each scene freed before the next (a
+// page that follows the window makes a new scene and view at each size).
+let made = 0;
+try {
+  for (let i = 0; i < 3; i++) {
+    const s = gfx.scene(2048, 2048);
+    vg.scene("0 0 2048 2048", 8, 8, () => { gfx.view(s); });
+    gfx.free(s);
+    made++;
+  }
+  print(`gfx views given back: ${made} made`);
+} catch (e) {
+  print(`gfx views given back: ${made} made, then ${(e as Error).message}`);
+}
+
 btn("Home", () => browserContext.changePage("/"));
