@@ -270,7 +270,7 @@ dts_header_(out: ptr) {
     _i9 = strbuilder.append(out, "    h: number;\n    value: T;\n    get(): T;\n    set(v: T): T;\n    update(fn: (v: T) => T): T;\n")
     _ia = strbuilder.append(out, "    subscribe(fn: (v: T) => void): State<T>;\n  }\n")
     _ib = strbuilder.append(out, "  /** What an http callback gets: ok is a 2xx answer; status is 0 when nothing came back; error is empty unless the request failed or was refused. */\n")
-    _ic = strbuilder.append(out, "  interface HttpResponse {\n    ok: boolean;\n    status: number;\n    text: string;\n    error: string;\n    headers: Record<string, string>;\n    json(): any;\n  }\n")
+    _ic = strbuilder.append(out, "  interface HttpResponse {\n    ok: boolean;\n    status: number;\n    text: string;\n    error: string;\n    headers: Record<string, string>;\n    json(): any;\n    /** The body as it came, byte for byte: a model, an image, anything not text. */\n    bytes(): Uint8Array;\n  }\n")
     _id = strbuilder.append(out, "  /** What http.get, post and request return. */\n")
     _ie = strbuilder.append(out, "  interface HttpRequest {\n    id: number;\n    cancel(): void;\n  }\n")
     _if = strbuilder.append(out, "  interface HttpOptions {\n    method?: string;\n    url: string;\n    headers?: Record<string, string>;\n    body?: string;\n    contentType?: string;\n  }\n")

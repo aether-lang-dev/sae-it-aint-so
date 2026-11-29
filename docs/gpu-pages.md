@@ -7,13 +7,18 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (aether-lang-dev/ae3d#1102), which three.js's
+`ae3d.batch` layout (version 2, aether-lang-dev/ae3d#1109: lights, vertex
+colours and three.js's MeshStandardMaterial beside its MeshNormalMaterial;
+version 1 was #1102), which three.js's
 `AeRenderer` writes (aether-lang-dev/three.js, branch `sae-port`,
 `PORT.md`). sae checks it whole, holds it to the page's budgets and frees it
 with the page. sae does not link ae3d: **sae-gfx**, a GPU helper process,
 draws it (below), and `gfx.view` shows the picture in the page. three.js's
 README cube runs on it, its faces the colours three.js's own maths says
-(`sae-port/cube/spec_cube.ae`). Still open: containment of the helper (a
+(`sae-port/cube/spec_cube.ae`), and so does its morph-target horse example,
+loaded by its own GLTFLoader (the page fetches the model with
+`res.bytes()`), matching three.js's own WebGLRenderer's picture of the same
+pose to a median of 0/255 (`sae-port/horse/spec_horse.ae`). Still open: containment of the helper (a
 process sandbox that can hold a GL driver), Vulkan or Metal, and whether the
 builder API is wanted beside the batch.
 
@@ -30,7 +35,7 @@ process, and a GPU or driver crash ends the pages' 3D, not the browser.
 | The pages' scenes | `src/sae_host.ae`, wave1/gfx | Which scene the helper draws, what is queued for it, its pictures into each `gfx.view`, timeouts, teardown |
 
 `gfx/build.sh` points `gfx/ae3d` (a symlink, not committed) at an ae3d
-checkout: `../ae3d`, or `AE3D_DIR` (the #1102 worktree until that merges).
+checkout: `../ae3d`, or `AE3D_DIR` (the #1109 worktree until that merges).
 sae finds the helper beside itself, or at `SAE_GFX_PROGRAM`.
 
 ### The protocol (version 1)

@@ -1,10 +1,10 @@
 "seeks outgoing-http";
 // HTTP from a page: http.get / http.post. The requests run on Aether actors,
 // off the UI thread; each callback gets a response object back on it:
-//   res.ok, res.status, res.text, res.error, res.json()
+//   res.ok, res.status, res.text, res.error, res.json(), res.bytes()
 const { text, btn, set_text } = ui;
 
-interface Res { ok: boolean; status: number; text: string; error: string; json(): any }
+interface Res { ok: boolean; status: number; text: string; error: string; json(): any; bytes(): Uint8Array }
 
 text("HTTP from a page");
 const got = text("get: (none)");
@@ -40,6 +40,16 @@ btn("GET json", () =>
   http.get("/api/json", (res: Res) => {
     const data = res.json();
     set_text(parsed, `json: n=${data.n}, ${data.items.length} items, last ${data.items[2]}`);
+  }));
+// res.bytes(): the body byte for byte. bytes.bin is the 256 byte values
+// in order, a NUL first, which a text body cannot carry.
+const binary = text("bytes: (none)");
+btn("GET bytes", () =>
+  http.get("/bytes.bin", (res: Res) => {
+    const b = res.bytes();
+    let inOrder = b.length === 256;
+    for (let i = 0; i < b.length; i++) if (b[i] !== i) inOrder = false;
+    set_text(binary, `bytes: ${b.length}, ${inOrder ? "0 to 255 in order" : "not as sent"}`);
   }));
 btn("Slow GET", () => {
   set_text(slow, "slow: waiting");

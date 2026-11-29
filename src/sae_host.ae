@@ -4433,7 +4433,7 @@ raf_cancel_in_(l: ptr, id: int) {
 //   http.post(url, body, contentType, (res) => ...)
 //   req.cancel()                   // its callback will not run
 //
-// res is { ok, status, text, error, json() }: ok is a 2xx answer; status is
+// res is { ok, status, text, error, json(), bytes() }: ok is a 2xx answer; status is
 // 0 when nothing came back; error is "" unless the request failed or was
 // refused.
 //
@@ -7417,11 +7417,17 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 1
+const GFX_VERSION = 2
 const GFX_HEADER_WORDS = 40
-const GFX_DRAW_WORDS = 20
-const GFX_MATERIALS = 1            // 1: three.js's MeshNormalMaterial
-const GFX_FLAGS = 1                // 1: both sides
+const GFX_LIGHT_WORDS = 8
+const GFX_LIGHTS_MAX = 8           // a batch's, 4 of them directional at most
+const GFX_DIRECTIONAL_MAX = 4
+const GFX_DRAW_WORDS = 28
+const GFX_MATERIALS = 2            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial without maps
+const GFX_FLAGS = 3                // 1: both sides, 2: the mesh's colours
+const GFX_STANDARD = 2
+const GFX_MESH_COLOURS = 2         // a draw's flag: its mesh's colours
+const GFX_COLOURS = 1              // a mesh's attribute: it has colours
 
 struct GfxScene {
     handle: int
@@ -7451,6 +7457,7 @@ struct GfxMesh {
     id: long
     vertices: int
     triangles: int
+    colours: int     // 1: it has colours
 }
 
 gfx_scene_of_(p: *Page, h: int) -> *GfxScene {
@@ -7534,7 +7541,10 @@ gfx_w_(b: ptr, i: int) -> long {
 // The words a mesh section at word `at` takes.
 gfx_mesh_words_(b: ptr, at: int) -> int {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
-    return 3 + (gfx_w_(b, at + 1) as int) * 8 + (gfx_w_(b, at + 2) as int)
+    v = gfx_w_(b, at + 1) as int
+    size = 4 + v * 8 + (gfx_w_(b, at + 2) as int)
+    if (gfx_w_(b, at + 3) & (GFX_COLOURS as long)) != 0 { size = size + v * 3 }
+    return size
 }
 
 // "" when the batch (n bytes at b) is whole and within the page's budgets,
@@ -7543,7 +7553,7 @@ gfx_mesh_words_(b: ptr, at: int) -> int {
 gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     if n > GFX_BATCH_MAX { return "gfx.submit: a batch of ${n} bytes is over the ${GFX_BATCH_MAX} limit" }
-    if n < (GFX_HEADER_WORDS + 3) * 4 || n % 4 != 0 { return "gfx.submit: ${n} bytes is not a batch" }
+    if n < (GFX_HEADER_WORDS + 4) * 4 || n % 4 != 0 { return "gfx.submit: ${n} bytes is not a batch" }
     words = n / 4
     if gfx_w_(b, 0) != (GFX_MAGIC as long) { return "gfx.submit: not a batch (its first word)" }
     if gfx_w_(b, 1) != (GFX_VERSION as long) { return "gfx.submit: batch version ${gfx_w_(b, 1)}, not ${GFX_VERSION}" }
@@ -7558,21 +7568,41 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         k = k + 1
     }
     at = GFX_HEADER_WORDS
+    lights = gfx_w_(b, at)
+    at = at + 1
+    if lights > (GFX_LIGHTS_MAX as long) { return "gfx.submit: ${lights} lights, over the ${GFX_LIGHTS_MAX} limit a batch" }
+    if (at as long) + lights * (GFX_LIGHT_WORDS as long) + 1 > (words as long) { return "gfx.submit: its lights run past the end" }
+    directional = 0
+    k = 0
+    while (k as long) < lights {
+        kind = gfx_w_(b, at + k * GFX_LIGHT_WORDS)
+        if kind == 2 {
+            directional = directional + 1
+        } else if kind != 1 {
+            return "gfx.submit: light ${k}'s kind ${kind} is not one there is"
+        }
+        k = k + 1
+    }
+    if directional > GFX_DIRECTIONAL_MAX { return "gfx.submit: ${directional} directional lights, over the ${GFX_DIRECTIONAL_MAX} limit" }
+    at = at + (lights as int) * GFX_LIGHT_WORDS
     sent = gfx_w_(b, at) as int
     at = at + 1
     sent_at = at
     k = 0
     while k < sent {
-        if at + 3 > words { return "gfx.submit: mesh ${k} runs past the end" }
+        if at + 4 > words { return "gfx.submit: mesh ${k} runs past the end" }
         id = gfx_w_(b, at)
         v = gfx_w_(b, at + 1)
         ix = gfx_w_(b, at + 2)
+        attrs = gfx_w_(b, at + 3)
         if id == 0 { return "gfx.submit: mesh ${k} has id 0" }
         if v < 3 || v > (GFX_VERTICES_MAX as long) { return "gfx.submit: mesh ${id} has ${v} vertices" }
         if ix % 3 != 0 || ix > (GFX_VERTICES_MAX as long) * 6 || (ix == 0 && v % 3 != 0) { return "gfx.submit: mesh ${id}'s ${ix} indices are not whole triangles" }
-        size = 3 + v * 8 + ix
+        if attrs > (GFX_COLOURS as long) { return "gfx.submit: mesh ${id}'s attributes ${attrs}" }
+        size = 4 + v * 8 + ix
+        if attrs != 0 { size = size + v * 3 }
         if (at as long) + size > (words as long) { return "gfx.submit: mesh ${id} runs past the end" }
-        base = at + 3 + (v as int) * 8
+        base = at + (size - ix) as int
         i = 0
         while (i as long) < ix {
             if gfx_w_(b, base + i) >= v { return "gfx.submit: mesh ${id}'s index ${i} is past its vertices" }
@@ -7622,24 +7652,37 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         d = at + k * GFX_DRAW_WORDS
         id = gfx_w_(b, d)
         found = false
+        coloured = false
         j = sent_at
         q = 0
         while q < sent && !found {
-            if gfx_w_(b, j) == id { found = true }
+            if gfx_w_(b, j) == id {
+                found = true
+                coloured = (gfx_w_(b, j + 3) & (GFX_COLOURS as long)) != 0
+            }
             j = j + gfx_mesh_words_(b, j)
             q = q + 1
         }
-        if !found && gfx_mesh_at_(s, id) >= 0 {
+        mk = gfx_mesh_at_(s, id)
+        if !found && mk >= 0 {
             found = true
             q = 0
             while q < freed {
                 if gfx_w_(b, freed_at + q) == id { found = false }
                 q = q + 1
             }
+            mv, _ = list.get(s.meshes, mk)
+            coloured = (mv as *GfxMesh).colours == 1
         }
         if !found { return "gfx.submit: draw ${k} names mesh ${id}, which the scene has not" }
-        if gfx_w_(b, d + 1) < 1 || gfx_w_(b, d + 1) > (GFX_MATERIALS as long) { return "gfx.submit: draw ${k}'s material ${gfx_w_(b, d + 1)} is not one there is" }
-        if gfx_w_(b, d + 2) > (GFX_FLAGS as long) { return "gfx.submit: draw ${k}'s flags ${gfx_w_(b, d + 2)}" }
+        material = gfx_w_(b, d + 1)
+        if material < 1 || material > (GFX_MATERIALS as long) { return "gfx.submit: draw ${k}'s material ${material} is not one there is" }
+        flags = gfx_w_(b, d + 2)
+        if flags > (GFX_FLAGS as long) { return "gfx.submit: draw ${k}'s flags ${flags}" }
+        if (flags & (GFX_MESH_COLOURS as long)) != 0 {
+            if material != (GFX_STANDARD as long) { return "gfx.submit: draw ${k} asks for its mesh's colours, which its material does not take" }
+            if !coloured { return "gfx.submit: draw ${k} asks for mesh ${id}'s colours, which it has none of" }
+        }
         k = k + 1
     }
     return ""
@@ -7650,6 +7693,7 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
 gfx_take_(s: *GfxScene, b: ptr, n: int) {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     at = GFX_HEADER_WORDS
+    at = at + 1 + (gfx_w_(b, at) as int) * GFX_LIGHT_WORDS
     sent = gfx_w_(b, at) as int
     at = at + 1
     k = 0
@@ -7666,6 +7710,7 @@ gfx_take_(s: *GfxScene, b: ptr, n: int) {
             list.add(s.meshes, m as ptr)
         }
         m.vertices = gfx_w_(b, at + 1) as int
+        m.colours = (gfx_w_(b, at + 3) & (GFX_COLOURS as long)) as int
         ix = gfx_w_(b, at + 2) as int
         if ix == 0 { ix = m.vertices }
         m.triangles = ix / 3
@@ -10013,7 +10058,7 @@ http_start_(p: *Page, method: string, url_arg: string, body: string, ctype: stri
 // ready.
 http_helpers_(ctx: ptr, p: *Page) -> int {
     if p.http_res != 0 { return 1 }
-    rs = "(function (ok, status, text, error, raw) { var h = {}; var ls = raw.split(/\\r?\\n/); for (var i = 1; i < ls.length; i++) { var c = ls[i].indexOf(':'); if (c > 0) h[ls[i].slice(0, c).trim().toLowerCase()] = ls[i].slice(c + 1).trim(); } return { ok: ok, status: status, text: text, error: error, headers: h, json: function () { return JSON.parse(this.text); } }; })"
+    rs = "(function (ok, status, text, error, raw, body) { var h = {}; var ls = raw.split(/\\r?\\n/); for (var i = 1; i < ls.length; i++) { var c = ls[i].indexOf(':'); if (c > 0) h[ls[i].slice(0, c).trim().toLowerCase()] = ls[i].slice(c + 1).trim(); } return { ok: ok, status: status, text: text, error: error, headers: h, json: function () { return JSON.parse(this.text); }, bytes: function () { return body; } }; })"
     qs = "(function (id) { return { id: id, cancel: function () { http.cancel(id); } }; })"
     rf, e1 = js_eval_(p, rs, "sae:http")
     if e1 != "" { return 0 }
@@ -10104,16 +10149,20 @@ call_http_(p: *Page, ref: int, status: int, text: string, err: string, raw_heade
     a2 = quickjs.new_string(ctx, text)
     a3 = quickjs.new_string(ctx, err)
     a4 = quickjs.new_string(ctx, raw_headers)
+    // The body as it came, byte for byte (a model, an image): res.bytes().
+    a5 = quickjs.new_uint8array(ctx, string.bytes(text) as ptr, string.length(text))
     _s0 = js_set_index_(p, args, 0, a0)
     _s1 = js_set_index_(p, args, 1, a1)
     _s2 = js_set_index_(p, args, 2, a2)
     _s3 = js_set_index_(p, args, 3, a3)
     _s4 = js_set_index_(p, args, 4, a4)
+    _s5b = js_set_index_(p, args, 5, a5)
     quickjs.release(ctx, a0)
     quickjs.release(ctx, a1)
     quickjs.release(ctx, a2)
     quickjs.release(ctx, a3)
     quickjs.release(ctx, a4)
+    quickjs.release(ctx, a5)
     res, e1 = js_call_(p, p.http_res, 0, args)
     quickjs.release(ctx, args)
     if e1 != "" { return 0 - 1 }
@@ -12994,7 +13043,7 @@ gate_spec_(g: *Gate) {
         reach("GFX_DIM_MAX, GFX_SCENES_MAX, GfxMesh, GfxScene, gfx_refusal_")
         reach("gfx_scene_drop_, gfx_scene_of_, gfx_take_, heap")
         reach("Browser, gfx_live_, gfx_queue_batch_, gfx_unlive_, js_set_")
-        reach("vg, vg_scene_open_, vg_shape_done_, vg_top_")
+        reach("vg, vg_scene_open_, vg_shape_done_, vg_top_, raster_give_back_")
         api("scene", sae_gfx_scene, 2) {
             arg("w", T_INT)
             arg("h", T_INT)

@@ -30,6 +30,8 @@ declare namespace sae {
     error: string;
     headers: Record<string, string>;
     json(): any;
+    /** The body as it came, byte for byte: a model, an image, anything not text. */
+    bytes(): Uint8Array;
   }
   /** What http.get, post and request return. */
   interface HttpRequest {

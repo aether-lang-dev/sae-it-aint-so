@@ -219,9 +219,11 @@ http.post("/api/items", JSON.stringify(item), "application/json", (res) => { ...
 req.cancel();                              // its callback will not run
 ```
 
-`res` is `{ ok, status, text, error, json() }`: `ok` is a 2xx answer,
+`res` is `{ ok, status, text, error, json(), bytes() }`: `ok` is a 2xx answer,
 `status` is 0 when nothing came back, `error` is `""` unless the request
-failed or was refused. `http.get` and `http.post` return `{ id, cancel() }`;
+failed or was refused; `bytes()` is the body byte for byte as a
+`Uint8Array` (a model, an image: what `text` cannot carry). `http.get` and
+`http.post` return `{ id, cancel() }`;
 a cancelled request may still finish on its thread, but its callback won't run.
 
 A request's blocking network call runs on a thread of its own (std.worker's
@@ -836,8 +838,9 @@ gfx.free(scene);                               // its view goes blank, its pixel
 ```
 
 A page describes its 3D frame in one buffer a frame, in ae3d's
-`ae3d.batch` layout (version 1: the eye's view and lens, each draw's world
-matrix and material, the meshes new or changed since; aether-lang-dev/ae3d#1102);
+`ae3d.batch` layout (version 2: the eye's view and lens, the lights, each
+draw's world matrix and material, the meshes new or changed since with their
+vertex colours if they have them; aether-lang-dev/ae3d#1109, version 1 was #1102);
 no shader text, path or GPU handle comes from the page (`docs/gpu-pages.md`).
 three.js's `AeRenderer` (aether-lang-dev/three.js, branch `sae-port`) writes
 it, so a three.js page runs as it is. The host checks the whole batch and

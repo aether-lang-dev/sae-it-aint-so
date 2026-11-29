@@ -1,6 +1,7 @@
 // A development page server, filesystem-mapped the way Tsyne's sample server
 // is: GET /about serves <site>/about.ts (or about.js), GET / serves the index
-// page, an unknown path serves the 404 page with status 404. GET /old-home answers
+// page, any other file (a page's model, an image) is served as it is, and an
+// unknown path serves the 404 page with status 404. GET /old-home answers
 // 302 to /, to exercise redirect following.
 //
 //   ae run tools/pageserver.ae -- <site-dir> [port]     (default port 8090)
@@ -51,6 +52,10 @@ route_dir_(server: ptr, site: *Site, sub: string) {
             http.server_get(server, "/${sub}${name}", serve_page_, site)
         } else if is_page == 0 && string.contains(name, ".") == 0 && depth_(sub) < 4 && dir.exists("${site.dir}/${sub}${name}") == 1 {
             route_dir_(server, site, "${sub}${name}/")
+        } else if is_page == 0 && string.contains(name, ".") == 1 && string.string_starts_with(name, ".") == 0 {
+            // Anything else is an asset a page fetches (a model, an image,
+            // bytes.bin), served as it is, byte for byte.
+            http.server_get(server, "/${sub}${name}", serve_asset_, site)
         }
         i = i + 1
     }
@@ -65,6 +70,11 @@ depth_(sub: string) -> int {
         i = i + 1
     }
     return n
+}
+
+serve_asset_(req: ptr, res: ptr, ud: ptr) {
+    site = ud as *Site
+    http.serve_file(res, "${site.dir}${http.request_path(req)}")
 }
 
 serve_page_(req: ptr, res: ptr, ud: ptr) {
