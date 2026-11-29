@@ -6,7 +6,6 @@
 const { text, set_text, btn } = ui;
 const say = (what: string, result: string) => print(`K ${what}: ${result}`);
 const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join(" ");
-const sum = (u: Uint8Array) => { let s = 0; for (let i = 0; i < u.length; i++) s = (s + u[i] * (i % 251 + 1)) % 1000003; return s; };
 
 let pokes = 0;
 const poked = text("poked 0");
@@ -37,14 +36,17 @@ echo.onmessage = (ev: any) => {
       "u" in v && v.u === undefined, v.nul === null, v.arr.length, 1 in v.arr, v.arr[2], v.date.getTime(), v.re.source + "/" + v.re.flags,
       v.map.get(1), v.map.get("k").deep, [...v.set].join("+"), v.err instanceof RangeError, v.err.message, String(v.boxed),
       Array.from(v.f32).join(","), v.dv.byteLength + "@" + v.dv.byteOffset + "=" + v.dv.getUint8(0), v.a === v.b, v.self === v].join(" "));
-    // Transferred: a megabyte, detached here once sent.
+    // Transferred: a megabyte, detached here once sent. Its pattern, byte i
+    // (i * 7) & 255, repeats every 256 bytes: written once and doubled, so the
+    // page does no megabyte-long loop of its own (that is the worker's to do:
+    // under load a page's loop that long can run past its entry's limit).
     const big = new Uint8Array(1048576);
-    for (let i = 0; i < big.length; i++) big[i] = (i * 7) & 255;
-    const want = sum(big);
-    echo.postMessage({ kind: "sum", buf: big.buffer, want }, [big.buffer]);
+    for (let i = 0; i < 256; i++) big[i] = (i * 7) & 255;
+    for (let n = 256; n < big.length; n *= 2) big.copyWithin(n, 0, n);
+    echo.postMessage({ kind: "sum", buf: big.buffer }, [big.buffer]);
     say("transfer sent", `byteLength here ${big.buffer.byteLength}, view length ${big.length}`);
   } else if (d.kind === "sum") {
-    say("transfer", `${d.n} bytes, sum ${d.ok ? "matches" : "differs"}, worker kept ${d.kept}`);
+    say("transfer", `${d.n} bytes, ${d.ok ? "every byte as sent" : `byte ${d.bad} differs`}, worker kept ${d.kept}`);
   } else if (d.kind === "back") {
     back = `${hex(d.buf)}`;
     say("echo order", d.order.join(","));

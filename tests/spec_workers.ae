@@ -31,7 +31,7 @@ main() {
         }
         spec.it("an ArrayBuffer transferred: copied once, detached at the sender") callback {
             saw("transfer sent", "byteLength here 0, view length 0", 20)
-            saw("transfer", "1048576 bytes, sum matches, worker kept 1048576", 20)
+            saw("transfer", "1048576 bytes, every byte as sent, worker kept 1048576", 20)
             saw("transfer back", "ca fe, the worker's own byteLength 0", 20)
         }
         spec.it("what cannot be cloned or transferred is refused at postMessage") callback {

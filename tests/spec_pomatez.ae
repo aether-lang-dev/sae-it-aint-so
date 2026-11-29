@@ -54,26 +54,31 @@ main() {
         spec.it("draws the ring in Pomatez's focus blue") callback {
             spec.assert_true(b.wait_for_vg_pixel(tick_x(), tick_y(), 0x007bc7), "top tick is #007bc7")
         }
-        spec.it("Config: one-minute focus and short break") callback {
+        // The break is 4 minutes, 4 s at 60x: long enough for the checks made
+        // during it. A 1-minute break is one second, and under load (run_all
+        // at a load of 5 on ae-x64, 2026-11-29) the driver's round trips after
+        // the focus notice took longer than that: the page was already back
+        // to "Stay Focused, Round 2" when "Short Break" was looked for.
+        spec.it("Config: one-minute focus, four-minute short break") callback {
             b.click("Config")
             b.slide_nth(0, 1)
             b.assert_text("Stay focus: 1 min", "focus slider")
-            b.slide_nth(1, 1)
-            b.assert_text("Short break: 1 min", "short break slider")
+            b.slide_nth(1, 4)
+            b.assert_text("Short break: 4 min", "short break slider")
             b.click("Timer")
             b.assert_text("01:00", "the stopped timer takes the new length")
         }
         spec.it("a focus period runs out into a short break, with Pomatez's notice") callback {
             b.click("Start")
             spec.assert_true(b.button_exists("Pause"), "Start became Pause")
-            spec.assert_true(b.wait_for_console("notify: Focus time finished. Enjoy your 1 minute short break."),
+            spec.assert_true(b.wait_for_console_secs("notify: Focus time finished. Enjoy your 4 minutes short break.", 20),
                 "the notice")
             b.assert_text("Short Break", "now a short break")
             b.assert_text("Round 1 of 4", "same round")
             spec.assert_true(b.wait_for_vg_pixel(tick_x(), tick_y(), 0x00855f), "the ring turned break green")
         }
         spec.it("the break ends: round 2, stopped, because auto start is off") callback {
-            spec.assert_true(b.wait_for_console("notify: Break time finished."), "the notice")
+            spec.assert_true(b.wait_for_console_secs("notify: Break time finished.", 20), "the notice")
             b.assert_text("Stay Focused", "back to focus")
             b.assert_text("Round 2 of 4", "next round")
             spec.assert_true(b.button_exists("Start"), "stopped")

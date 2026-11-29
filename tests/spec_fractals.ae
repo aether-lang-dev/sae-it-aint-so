@@ -55,7 +55,7 @@ main() {
             spec.assert_true(b.wait_for_console_secs("fractals: drew Mandelbrot Zoom: 2.0x | Center: (-0.1250, 0.0000)", 20), "panned 50 pixels, 0.375 of the plane")
             b.click("Left")
             b.click("Zoom Out")
-            spec.assert_true(b.wait_for_console_n("fractals: drew Mandelbrot Zoom: 1.0x | Center: (-0.5000, 0.0000) | Palette: fire", 2) == 1, "back to where it was, drawn again")
+            spec.assert_true(b.wait_for_console_n_secs("fractals: drew Mandelbrot Zoom: 1.0x | Center: (-0.5000, 0.0000) | Palette: fire", 2, 20) == 1, "back to where it was, drawn again")
         }
         spec.it("a click zooms in on the point clicked") callback {
             // The click lands on a whole canvas pixel, and the canvas is the
@@ -68,7 +68,7 @@ main() {
             vy = b.vg_vb_y(cy, 200.0, 200.0)
             spec.assert_true(near(vx, 153.5, 1.0) == 1 && near(vy, 100.5, 1.0) == 1, "the pixel clicked is raster pixel (153, 100): (${vx}, ${vy})")
             b.vg_click(cx, cy)
-            spec.assert_true(b.wait_for_console_n("fractals: drew Mandelbrot Zoom: 2.0x | Center: (", 3) == 1, "drawn at 2x a third time")
+            spec.assert_true(b.wait_for_console_n_secs("fractals: drew Mandelbrot Zoom: 2.0x | Center: (", 3, 20) == 1, "drawn at 2x a third time")
             gx, gy, gerr = centre_2x(3)
             spec.assert_true(string.length(gerr) == 0, "the centre printed: ${gerr}")
             wx = -0.5 + (vx - 100.0) * 0.015
@@ -77,7 +77,7 @@ main() {
         }
         spec.it("Reset goes home") callback {
             b.click("Reset")
-            spec.assert_true(b.wait_for_console_n("fractals: drew Mandelbrot Zoom: 1.0x | Center: (-0.5000, 0.0000) | Palette: fire", 3) == 1, "home, drawn a third time")
+            spec.assert_true(b.wait_for_console_n_secs("fractals: drew Mandelbrot Zoom: 1.0x | Center: (-0.5000, 0.0000) | Palette: fire", 3, 20) == 1, "home, drawn a third time")
         }
         spec.it("the picker: Julia set, with presets") callback {
             b.pick(1)

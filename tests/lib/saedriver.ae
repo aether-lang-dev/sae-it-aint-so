@@ -36,7 +36,7 @@ exports(
     wait_for_url, wait_for_page, wait_for_text, wait_for_text_secs, wait_for_text_starting, wait_for_text_gone, wait_for_widget_count,
     assert_url, assert_page, assert_text, assert_no_text,
     vg_canvas, vg_handle, vg_px_x, vg_px_y, vg_click, vg_pixel, vg_pixel_near, wait_for_vg_pixel,
-    console_count, wait_for_console_n, console_after, vg_vb_x, vg_vb_y,
+    console_count, wait_for_console_n, wait_for_console_n_secs, console_after, vg_vb_x, vg_vb_y,
     vg_move, vg_release, vg_scroll, vg_grid, widget_bool, wait_for_widget_bool, vg_px_x_in, vg_px_y_in, wait_for_vg_canvas,
     screenshot, console_contains, wait_for_console, wait_for_console_secs, tries, url_encode, vg_nodes,
     vg_key, vg_a11y, wait_for_vg_a11y, tab, tab_name
@@ -804,6 +804,19 @@ console_after(text: string, n: int) -> string {
 wait_for_console_n(text: string, n: int) -> int {
     i = 0
     while i < tries() {
+        if console_count(text) >= n { return 1 }
+        sleep(POLL_MS)
+        i = i + 1
+    }
+    return 0
+}
+
+// wait_for_console_n with a deadline of its own, as wait_for_console_secs
+// has: for a line printed after slow work (a canvas drawn in the page's
+// JS), where the default budget (tries(): 3 s) is the poll's, not the work's.
+wait_for_console_n_secs(text: string, n: int, secs: int) -> int {
+    i = 0
+    while i < secs * 1000 / POLL_MS {
         if console_count(text) >= n { return 1 }
         sleep(POLL_MS)
         i = i + 1
