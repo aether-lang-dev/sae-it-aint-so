@@ -55,6 +55,7 @@ import vg.grammar.element (SHAPE_CIRCLE, SHAPE_RECT, SHAPE_LINE)
 import vg.grammar.utils
 import std.strbuilder
 import std.worker
+import std.sync
 
 extern malloc(n: long) -> ptr
 extern free(p: ptr)
@@ -80,6 +81,14 @@ const VG_BASE = 1073741824
 // stopped. A page that loops forever is interrupted, not the browser hung.
 const PAGE_MEM_DEFAULT = 33554432
 const PAGE_TIME_MS = 5000
+// Workers (docs/design/workers.md): a worker entry's limit (5 minutes: a
+// worker cannot freeze the window, but a runaway one is still stopped), the
+// live workers a page may have, the messages queued each way, and one
+// message's bytes.
+const WORKER_TIME_MS = 300000
+const WORKERS_MAX = 8
+const WORKER_QUEUE_MAX = 4096
+const WORKER_MSG_MAX = 268435456
 
 const NAV_NONE = 0
 const NAV_GO = 1
@@ -191,6 +200,14 @@ struct Browser {
     esc_coarse: int  // wave1/escape: 0 not decided yet, 1 the clocks are fine, 2 coarse
     clip_read_granted: int   // app.json grants clipboard "read"
     nav_typed: int   // 1 while the pending navigation is one typed into the address bar
+    // Workers (docs/design/workers.md): the hub their messages cross, the
+    // ids handed out, the live ones (std.list of *WorkerRec, every page's),
+    // and the UI timer that delivers to pages while any lives.
+    worker_hub: ptr
+    worker_ids: int
+    workers: ptr
+    worker_timer: int
+    worker_time_ms: int   // a worker entry's limit (SAE_WORKER_TIME_MS), read once
 }
 
 // The clocks pages read (Date.now, new Date(), performance.now): real, or
@@ -307,6 +324,13 @@ struct Page {
     storage_dir: string
     grants: ptr      // the grant list its entries run under (services/pagegrants), made in page_new_, freed with the page
     entry_depth: int  // entries into this page's JS running now (entry_begin_): 0 outside any
+    // Workers: the page's own (std.list of *WorkerRec) and its dispatcher
+    // (the prelude's, given by __sae_worker.listen). In a worker's runtime
+    // the Page is the worker's (worker_page_new_): wk is its *WorkerSelf,
+    // null for a page.
+    page_workers: ptr
+    worker_cb: int
+    wk: ptr
 }
 
 // A JS function a widget holds for its callback (a click, a change, a
@@ -10487,6 +10511,927 @@ call_http_(p: *Page, ref: int, status: int, text: string, err: string, raw_heade
     return r
 }
 
+// ===== workers (docs/design/workers.md) =====
+//
+// A worker is a second runtime on a thread of its own: the page and it share
+// nothing and talk only by messages, which cross through the browser's one
+// WorkerHub actor (the only code that touches the queues). The page side is
+// the raw space __sae_worker (the prelude's Worker class over it); the
+// worker's side is the gate spec's worker section (worker_section), installed
+// in the worker's runtime only.
+
+const WK_MESSAGE = 1
+const WK_ERROR = 2
+const WK_CLOSED = 3
+
+// One buffer of a message: bytes of its own, copied out of the sender's
+// runtime, freed with the message.
+struct WBuf {
+    data: ptr
+    n: int
+}
+
+// One message between a page and a worker: which worker, which way (0 to the
+// worker, 1 to the page), its kind, its clone (the prelude's JSON) and its
+// buffers (std.list of *WBuf). Made on one thread, handed through the hub,
+// freed on the other: never in two threads' hands at once.
+struct WMsg {
+    wid: int
+    dir: int
+    kind: int
+    data: string
+    bufs: ptr
+}
+
+// A worker as its page (the UI thread) and its own thread both know it. The
+// plain fields are set before the thread starts and only read after; what
+// both sides change is in std.sync cells: stop (1: end now; it is the
+// runtime's stop cell too, so running worker code is interrupted), rc (the
+// two owners, the page side and the thread: the last to let go frees it), and
+// the messages queued each way (the caps).
+struct WorkerRec {
+    id: int
+    url: string
+    name: string
+    browser: ptr
+    page: ptr        // its *Page: read on the UI thread only
+    mem_bytes: long
+    hub: ptr
+    stop: ptr
+    rc: ptr
+    in_n: ptr
+    out_n: ptr
+}
+
+// The worker's own side, on its thread: its dispatcher (the prelude's, given
+// by __sae_self.listen), its timers, and whether close() was called.
+struct WorkerSelf {
+    rec: ptr
+    cb: int
+    timers: ptr      // std.list of *WTimer
+    timer_ids: int
+    closing: int
+}
+
+struct WTimer {
+    id: int
+    due_ns: long
+    every_ms: int    // 0: once
+    fn_h: int
+    args_h: int      // an array of its arguments, or 0
+}
+
+// The hub's queues of one worker, and which sides have let go: what comes for
+// a side that has gone is freed, and the record goes when both have.
+struct WQueue {
+    wid: int
+    to_w: ptr
+    to_p: ptr
+    gone_p: int
+    gone_w: int
+}
+
+message WhPut { m: ptr }
+message WhTake { wid: int, dir: int }
+message WhDrop { wid: int, side: int }
+
+wmsg_free_(m: *WMsg) {
+    if m.bufs != null {
+        n = list.size(m.bufs)
+        i = 0
+        while i < n {
+            bv, _ = list.get(m.bufs, i)
+            wb = bv as *WBuf
+            free(wb.data)
+            heap.free(wb)
+            i = i + 1
+        }
+        list.free(m.bufs)
+    }
+    heap.free(m)
+}
+
+whq_msgs_free_(l: ptr) {
+    n = list.size(l)
+    i = 0
+    while i < n {
+        mv, _ = list.get(l, i)
+        wmsg_free_(mv as *WMsg)
+        i = i + 1
+    }
+    list.free(l)
+}
+
+whq_index_(qs: ptr, wid: int) -> int {
+    n = list.size(qs)
+    i = 0
+    while i < n {
+        qv, _ = list.get(qs, i)
+        if (qv as *WQueue).wid == wid { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+whq_of_(qs: ptr, wid: int) -> *WQueue {
+    i = whq_index_(qs, wid)
+    if i >= 0 {
+        qv, _ = list.get(qs, i)
+        return qv as *WQueue
+    }
+    wq = heap.new(WQueue)
+    wq.wid = wid
+    wq.to_w = list.new()
+    wq.to_p = list.new()
+    wq.gone_p = 0
+    wq.gone_w = 0
+    list.add(qs, wq as ptr)
+    return wq
+}
+
+// Every worker's queues. qs is the actor's own and touched only in these
+// handlers, so the actor serializes every access to them.
+actor WorkerHub {
+    state qs: ptr = null
+    receive {
+        WhPut(m) -> {
+            if qs == null { qs = list.new() }
+            wm = m as *WMsg
+            wq = whq_of_(qs, wm.wid)
+            if wm.dir == 0 {
+                if wq.gone_w == 1 || wq.gone_p == 1 { wmsg_free_(wm) } else { list.add(wq.to_w, m) }
+            } else {
+                if wq.gone_p == 1 { wmsg_free_(wm) } else { list.add(wq.to_p, m) }
+            }
+        }
+        WhTake(wid, dir) -> {
+            long r = 0
+            if qs != null {
+                i = whq_index_(qs, wid)
+                if i >= 0 {
+                    qv, _ = list.get(qs, i)
+                    wq = qv as *WQueue
+                    l = wq.to_w
+                    if dir == 1 { l = wq.to_p }
+                    if list.size(l) > 0 {
+                        x, _ = list.get(l, 0)
+                        list.list_remove(l, 0)
+                        r = mem.ptr_to_long(x)
+                    }
+                }
+            }
+            reply r
+        }
+        WhDrop(wid, side) -> {
+            if qs == null { qs = list.new() }
+            wq = whq_of_(qs, wid)
+            // Either side going drops what is queued for the worker (a
+            // terminated worker runs nothing more); the page going drops what
+            // is queued for it too.
+            whq_msgs_free_(wq.to_w)
+            wq.to_w = list.new()
+            if side == 0 {
+                wq.gone_p = 1
+                whq_msgs_free_(wq.to_p)
+                wq.to_p = list.new()
+            } else {
+                wq.gone_w = 1
+            }
+            if wq.gone_p == 1 && wq.gone_w == 1 {
+                list.list_remove(qs, whq_index_(qs, wid))
+                whq_msgs_free_(wq.to_w)
+                whq_msgs_free_(wq.to_p)
+                heap.free(wq)
+            }
+        }
+    }
+}
+
+workers_hub_(b: *Browser) -> ptr {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    if b.worker_hub == null { b.worker_hub = spawn(WorkerHub()) }
+    return b.worker_hub
+}
+
+// One owner lets go; the last frees the record and its cells.
+worker_rec_release_(rec: *WorkerRec) {
+    if sync.atomic_sub(rec.rc, 1) != 0 { return }
+    sync.atomic_free(rec.stop)
+    sync.atomic_free(rec.rc)
+    sync.atomic_free(rec.in_n)
+    sync.atomic_free(rec.out_n)
+    heap.free(rec)
+}
+
+// A message of kind from the clone `data` and the Uint8Arrays of the array
+// `views` (each copied: the sender's runtime keeps its own), or "" and why
+// not: a view that is not one, or more than WORKER_MSG_MAX bytes in all.
+wmsg_from_js_(p: *Page, wid: int, dir: int, kind: int, data: string, views: int) -> (ptr, string) {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    ctx = p.ctx
+    long total = string.length(data)
+    m = heap.new(WMsg)
+    m.wid = wid
+    m.dir = dir
+    m.kind = kind
+    m.data = own_(data)
+    m.bufs = list.new()
+    n = 0
+    if views != 0 { n = js_length_(p, views) }
+    i = 0
+    while i < n {
+        h, herr = js_get_index_(p, views, i)
+        if herr != "" {
+            wmsg_free_(m)
+            return null, herr
+        }
+        d, len = quickjs.bytes_of(ctx, h)
+        if len < 0 {
+            quickjs.release(ctx, h)
+            wmsg_free_(m)
+            return null, "postMessage: buffer ${i} is not bytes"
+        }
+        long ln = len
+        total = total + ln
+        if total > WORKER_MSG_MAX {
+            quickjs.release(ctx, h)
+            wmsg_free_(m)
+            return null, "postMessage: more than ${WORKER_MSG_MAX} bytes in one message"
+        }
+        wb = heap.new(WBuf)
+        sz = len
+        if sz < 1 { sz = 1 }
+        wb.data = malloc(sz)
+        if len > 0 { _c = mem.copy(wb.data, d, ln) }
+        wb.n = len
+        list.add(m.bufs, wb as ptr)
+        quickjs.release(ctx, h)
+        i = i + 1
+    }
+    return m as ptr, ""
+}
+
+// The message's buffers as a new array of Uint8Arrays in p's runtime.
+wmsg_views_(p: *Page, m: *WMsg) -> int {
+    ctx = p.ctx
+    a = quickjs.new_array(ctx)
+    n = list.size(m.bufs)
+    i = 0
+    while i < n {
+        bv, _ = list.get(m.bufs, i)
+        wb = bv as *WBuf
+        u = quickjs.new_uint8array(ctx, wb.data, wb.n)
+        if u < 0 {
+            quickjs.release(ctx, a)
+            return 0 - 1
+        }
+        _e = js_set_index_(p, a, i, u)
+        quickjs.release(ctx, u)
+        i = i + 1
+    }
+    return a
+}
+
+// --- the page's side (the UI thread) ---
+
+// The worker's script: the URL resolved and held to the rules a page's
+// imports are (module_resolve_): its own origin, the app's bundle, or the
+// page's folder. A bare name is a relative one, as the web's is.
+worker_resolve_(b: *Browser, page_url: string, spec: string) -> (string, string) {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    if spec == "" { return "", "new Worker(url): the worker's script URL" }
+    if string.string_starts_with(spec, "sae:") == 1 { return "", "new Worker(\"${spec}\"): a worker is a script of this page's, not a library module" }
+    s = spec
+    rel = 0
+    if string.string_starts_with(s, "./") == 1 || string.string_starts_with(s, "../") == 1 || string.string_starts_with(s, "/") == 1 { rel = 1 }
+    if rel == 0 && is_http_(s) == 0 && is_app_(s) == 0 && string.contains(s, ":") == 0 { s = string.concat("./", s) }
+    url, why = module_resolve_(b, page_url, s)
+    if why != "" { return "", "new Worker(\"${spec}\"): ${why}" }
+    return url, ""
+}
+
+// Start a worker of page p on url: its record, its thread. Returns the
+// record, or null and why not.
+worker_spawn_(p: *Page, url: string, name: string) -> (ptr, string) {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    b = p.browser as *Browser
+    rec = heap.new(WorkerRec)
+    b.worker_ids = b.worker_ids + 1
+    rec.id = b.worker_ids
+    rec.url = own_(url)
+    rec.name = own_(name)
+    rec.browser = b as ptr
+    rec.page = p as ptr
+    rec.mem_bytes = b.page_mem
+    rec.hub = workers_hub_(b)
+    rec.stop = sync.atomic_new(0)
+    rec.rc = sync.atomic_new(2)
+    rec.in_n = sync.atomic_new(0)
+    rec.out_n = sync.atomic_new(0)
+    rp = rec as ptr
+    started = worker.run_detached(|| { worker_main_(rp) })
+    if started == false {
+        worker_rec_release_(rec)
+        worker_rec_release_(rec)
+        return null, "new Worker: could not start a thread for it"
+    }
+    list.add(p.page_workers, rp)
+    list.add(b.workers, rp)
+    if b.worker_timer == 0 { b.worker_timer = ui.timer(4, || { workers_poll_(b) }) }
+    return rp, ""
+}
+
+worker_of_page_(p: *Page, id: int) -> *WorkerRec {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    n = list.size(p.page_workers)
+    i = 0
+    while i < n {
+        wv, _ = list.get(p.page_workers, i)
+        if (wv as *WorkerRec).id == id { return wv as *WorkerRec }
+        i = i + 1
+    }
+    return null
+}
+
+list_drop_ptr_(l: ptr, x: ptr) {
+    n = list.size(l)
+    i = 0
+    while i < n {
+        v, _ = list.get(l, i)
+        if v == x {
+            list.list_remove(l, i)
+            return
+        }
+        i = i + 1
+    }
+}
+
+// The page side lets a worker go (terminate(), its end delivered, the page
+// going): it is stopped, what is queued either way is dropped, and the page
+// hears nothing more of it. how is the stop cell's value: 1 terminate() or
+// its own end, 2 its page going (which its thread says, once).
+worker_end_(p: *Page, rec: *WorkerRec, how: int) {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    b = p.browser as *Browser
+    _c = sync.atomic_cas(rec.stop, 0, how)
+    hub = rec.hub
+    hub ! WhDrop { wid: rec.id, side: 0 }
+    list_drop_ptr_(p.page_workers, rec as ptr)
+    list_drop_ptr_(b.workers, rec as ptr)
+    worker_rec_release_(rec)
+}
+
+// A page going takes its workers with it.
+workers_page_free_(p: *Page) {
+    while list.size(p.page_workers) > 0 {
+        wv, _ = list.get(p.page_workers, 0)
+        worker_end_(p, wv as *WorkerRec, 2)
+    }
+    list.free(p.page_workers)
+    if p.worker_cb != 0 {
+        quickjs.release(p.ctx, p.worker_cb)
+        p.worker_cb = 0
+    }
+}
+
+// On the UI thread: take what the workers sent their pages and hand it to
+// each page's dispatcher, one entry of the page's each. A worker's end
+// (WK_CLOSED) lets the page side go too.
+workers_poll_(b: *Browser) {
+    if b.entry_depth > 0 { return }
+    hub = workers_hub_(b)
+    // A copy: a delivery can end workers (terminate() in a handler).
+    recs = list.new()
+    n = list.size(b.workers)
+    i = 0
+    while i < n {
+        wv, _ = list.get(b.workers, i)
+        list.add(recs, wv)
+        i = i + 1
+    }
+    i = 0
+    while i < n {
+        wv, _ = list.get(recs, i)
+        i = i + 1
+        rec = wv as *WorkerRec
+        k = 0
+        while k < 64 {
+            // still the page's? (a handler may have ended it)
+            if list_has_ptr_(b.workers, wv) == 0 { break }
+            r = hub ? WhTake { wid: rec.id, dir: 1 }
+            if r == 0 { break }
+            k = k + 1
+            _o = sync.atomic_sub(rec.out_n, 1)
+            m = mem.long_to_ptr(r) as *WMsg
+            p = rec.page as *Page
+            kind = m.kind
+            worker_to_page_(p, rec, m)
+            wmsg_free_(m)
+            if kind == WK_CLOSED {
+                if list_has_ptr_(b.workers, wv) == 1 { worker_end_(p, rec, 1) }
+                break
+            }
+        }
+    }
+    list.free(recs)
+    if list.size(b.workers) == 0 && b.worker_timer != 0 {
+        ui.timer_cancel(b.worker_timer)
+        b.worker_timer = 0
+    }
+}
+
+list_has_ptr_(l: ptr, x: ptr) -> int {
+    n = list.size(l)
+    i = 0
+    while i < n {
+        v, _ = list.get(l, i)
+        if v == x { return 1 }
+        i = i + 1
+    }
+    return 0
+}
+
+// One message to the page's dispatcher: fn(id, kind, data, views).
+worker_to_page_(p: *Page, rec: *WorkerRec, m: *WMsg) {
+    if p.worker_cb == 0 { return }
+    ctx = p.ctx
+    views = wmsg_views_(p, m)
+    if views < 0 {
+        say_("sae: a message from worker ${rec.url} did not fit in the page's memory")
+        return
+    }
+    args = quickjs.new_array(ctx)
+    a0 = quickjs.new_int(ctx, rec.id)
+    a1 = quickjs.new_int(ctx, m.kind)
+    a2 = quickjs.new_string(ctx, m.data)
+    _s0 = js_set_index_(p, args, 0, a0)
+    _s1 = js_set_index_(p, args, 1, a1)
+    _s2 = js_set_index_(p, args, 2, a2)
+    _s3 = js_set_index_(p, args, 3, views)
+    quickjs.release(ctx, a0)
+    quickjs.release(ctx, a1)
+    quickjs.release(ctx, a2)
+    quickjs.release(ctx, views)
+    r = calln_(p, p.worker_cb, args)
+    quickjs.release(ctx, args)
+    if r < 0 { report_exception_(p, "a worker's message handler") }
+    settle_(p)
+}
+
+// Headless (SAE_NO_WINDOW): no UI loop runs, so the page's workers are
+// pumped here until each has ended, or `ms` has passed.
+workers_headless_(b: *Browser, ms: int) {
+    long until = os.now_monotonic_ns() + (ms as long) * 1000000
+    while list.size(b.workers) > 0 && os.now_monotonic_ns() < until {
+        workers_poll_(b)
+        sleep(2)
+    }
+}
+
+// --- the worker's side (its own thread) ---
+
+// What the worker's thread sends its page.
+worker_send_(rec: *WorkerRec, kind: int, data: string) {
+    m = heap.new(WMsg)
+    m.wid = rec.id
+    m.dir = 1
+    m.kind = kind
+    m.data = own_(data)
+    m.bufs = list.new()
+    _o = sync.atomic_add(rec.out_n, 1)
+    hub = rec.hub
+    hub ! WhPut { m: m as ptr }
+}
+
+// The prelude's web half (from its "The web's small standard objects"
+// line): what a worker has of it. The reactive half needs ui and vg.
+worker_prelude_() -> string {
+    pre = sae_prelude()
+    at = string.index_of(pre, "// The web's small standard objects")
+    if at < 0 { return "" }
+    return string.substring(pre, at, string.length(pre))
+}
+
+// The worker's runtime's Page: what the gate and the js_* helpers take. It
+// is the worker's (wk), runs under a grant list that grants nothing, and
+// has no storage, widgets or timers of a page's.
+worker_page_new_(rec: *WorkerRec, q: @keep ptr, ws: *WorkerSelf) -> *Page {
+    wp = heap.new(Page)
+    wp.ctx = q
+    wp.browser = rec.browser
+    wp.url = own_(rec.url)
+    wp.wk = ws as ptr
+    wp.absent = ""
+    wp.http_scopes = ""
+    wp.seeks = ""
+    wp.optional = ""
+    wp.imports = ""
+    wp.wrapped = 0
+    wp.stack = malloc(STACK_MAX * 4)
+    wp.depth = 0
+    wp.entry_depth = 0
+    wp.page_workers = list.new()
+    wp.worker_cb = 0
+    wp.grants = pagegrants.deny_all("a worker")
+    return wp
+}
+
+// 1 if a lowerer's list of privileges (",a,b,") names any.
+worker_declares_(l: string) -> int {
+    if l == "" || l == "," { return 0 }
+    return 1
+}
+
+// The thread of one worker: its script fetched and lowered (the kernel's
+// work, before any of its code runs), then run in a runtime of its own until
+// it is stopped or closes; its page hears of an error and of its end.
+worker_main_(rp: @keep ptr) {
+    rec = rp as *WorkerRec
+    b = rec.browser as *Browser
+    why = ""
+    js = ""
+    status, body, final_url, ferr = fetch_(b, rec.url)
+    if ferr != "" {
+        why = "${rec.url}: ${ferr}"
+    } else if status != 200 {
+        why = "${rec.url}: answered ${status}, not 200 (a worker's script must be served as itself)"
+    }
+    if why == "" {
+        lw = lower.lower_source(body, final_url)
+        if lw.err != "" {
+            why = own_(lw.err)
+        } else if lw.imports != "" || lw.wrapped == 1 {
+            why = "${rec.url}: a worker is a classic script: it cannot import or await at its top level (bundle its imports into one script)"
+        } else if worker_declares_(lw.seeks) == 1 || worker_declares_(lw.optional) == 1 || lw.scopes != "" || lw.partition != "" {
+            why = "${rec.url}: a worker takes its page's seeks and has no storage: it declares no seeks and no partition"
+        }
+        js = own_(lw.js)
+        lower.lowered_free(lw)
+    }
+    if why == "" && sync.atomic_load(rec.stop) == 0 { why = worker_run_(rec, js) }
+    if why != "" && sync.atomic_load(rec.stop) == 0 {
+        say_("sae: worker ${rec.url} could not run: ${why}")
+        worker_send_(rec, WK_ERROR, why)
+    }
+    if sync.atomic_load(rec.stop) == 2 { say_("sae: worker ${rec.url} stopped: its page went") }
+    worker_send_(rec, WK_CLOSED, "")
+    hub = rec.hub
+    hub ! WhDrop { wid: rec.id, side: 1 }
+    worker_rec_release_(rec)
+}
+
+// An uncaught exception in the worker (a handler, a timer, a promise job, its
+// script): said, and sent to its page as an error event; it carries on, as a
+// web worker does. Not when it was stopped.
+worker_uncaught_(wp: *Page, err: string) {
+    ws = wp.wk as *WorkerSelf
+    rec = ws.rec as *WorkerRec
+    if sync.atomic_load(rec.stop) != 0 { return }
+    msg = err
+    if string.contains(err, "interrupted") == 1 { msg = "${err} (the worker's code ran past its limit of ${browser_of_(wp).worker_time_ms} ms)" }
+    say_("sae: uncaught exception in worker ${rec.url}:\n${msg}")
+    worker_send_(rec, WK_ERROR, msg)
+}
+
+worker_settle_(wp: *Page) {
+    n, err = js_run_jobs_(wp)
+    if n < 0 { worker_uncaught_(wp, err) }
+}
+
+// The worker's runtime, set up and run: "" when it ended, else why it could
+// not start.
+worker_run_(rec: *WorkerRec, js: string) -> string {
+    q = engine_new_(rec.mem_bytes)
+    if q == null { return "no memory for the worker's runtime" }
+    quickjs.set_stop_cell(q, rec.stop)
+    ws = heap.new(WorkerSelf)
+    ws.rec = rec as ptr
+    ws.cb = 0
+    ws.timers = list.new()
+    ws.timer_ids = 0
+    ws.closing = 0
+    wp = worker_page_new_(rec, q, ws)
+    gate_register_(wp)
+    pre, perr = js_eval_(wp, worker_prelude_(), "sae:prelude")
+    if perr != "" {
+        worker_free_(wp, ws)
+        return "the worker's prelude: ${perr}"
+    }
+    quickjs.release(q, pre)
+    v, err = engine_eval_(wp, js, rec.url)
+    if err != "" { worker_uncaught_(wp, err) } else { quickjs.release(q, v) }
+    worker_settle_(wp)
+    hub = rec.hub
+    idle = 1
+    while sync.atomic_load(rec.stop) == 0 && ws.closing == 0 {
+        did = 0
+        k = 0
+        while k < 64 && ws.closing == 0 && sync.atomic_load(rec.stop) == 0 {
+            r = hub ? WhTake { wid: rec.id, dir: 0 }
+            if r == 0 { break }
+            k = k + 1
+            _i = sync.atomic_sub(rec.in_n, 1)
+            m = mem.long_to_ptr(r) as *WMsg
+            worker_deliver_(wp, ws, m)
+            wmsg_free_(m)
+            did = 1
+        }
+        if worker_timers_run_(wp, ws) == 1 { did = 1 }
+        if did == 1 {
+            idle = 1
+        } else {
+            sleep(idle)
+            if idle < 8 { idle = idle * 2 }
+        }
+    }
+    worker_free_(wp, ws)
+    return ""
+}
+
+// One message to the worker's dispatcher: fn(kind, data, views).
+worker_deliver_(wp: *Page, ws: *WorkerSelf, m: *WMsg) {
+    if ws.cb == 0 { return }
+    ctx = wp.ctx
+    views = wmsg_views_(wp, m)
+    if views < 0 {
+        worker_uncaught_(wp, "a message did not fit in the worker's memory")
+        return
+    }
+    args = quickjs.new_array(ctx)
+    a0 = quickjs.new_int(ctx, m.kind)
+    a1 = quickjs.new_string(ctx, m.data)
+    _s0 = js_set_index_(wp, args, 0, a0)
+    _s1 = js_set_index_(wp, args, 1, a1)
+    _s2 = js_set_index_(wp, args, 2, views)
+    quickjs.release(ctx, a0)
+    quickjs.release(ctx, a1)
+    quickjs.release(ctx, views)
+    g = quickjs.dup(ctx, ws.cb)
+    r, err = js_call_(wp, g, 0, args)
+    quickjs.release(ctx, g)
+    quickjs.release(ctx, args)
+    if err != "" { worker_uncaught_(wp, err) } else { quickjs.release(ctx, r) }
+    worker_settle_(wp)
+}
+
+// The worker's timers that are due, in order of due time (then of making):
+// each called once; an interval is set again. 1 if any ran.
+worker_timers_run_(wp: *Page, ws: *WorkerSelf) -> int {
+    ran = 0
+    ctx = wp.ctx
+    rec = ws.rec as *WorkerRec
+    while ws.closing == 0 && sync.atomic_load(rec.stop) == 0 {
+        long now = quickjs.now_ns()
+        best = 0 - 1
+        long best_due = 0
+        n = list.size(ws.timers)
+        i = 0
+        while i < n {
+            tv, _ = list.get(ws.timers, i)
+            t = tv as *WTimer
+            if t.due_ns <= now && (best < 0 || t.due_ns < best_due) {
+                best = i
+                best_due = t.due_ns
+            }
+            i = i + 1
+        }
+        if best < 0 { return ran }
+        tv, _ = list.get(ws.timers, best)
+        t = tv as *WTimer
+        fn_h = quickjs.dup(ctx, t.fn_h)
+        args = 0
+        if t.args_h != 0 { args = quickjs.dup(ctx, t.args_h) }
+        if t.every_ms > 0 {
+            long every = t.every_ms
+            t.due_ns = now + every * 1000000
+        } else {
+            list.list_remove(ws.timers, best)
+            wk_timer_free_(wp, t)
+        }
+        r, err = js_call_(wp, fn_h, 0, args)
+        quickjs.release(ctx, fn_h)
+        if args != 0 { quickjs.release(ctx, args) }
+        if err != "" { worker_uncaught_(wp, err) } else { quickjs.release(ctx, r) }
+        worker_settle_(wp)
+        ran = 1
+    }
+    return ran
+}
+
+wk_timer_free_(wp: *Page, t: *WTimer) {
+    quickjs.release(wp.ctx, t.fn_h)
+    if t.args_h != 0 { quickjs.release(wp.ctx, t.args_h) }
+    heap.free(t)
+}
+
+// The worker's runtime and everything it held, gone.
+worker_free_(wp: *Page, ws: *WorkerSelf) {
+    n = list.size(ws.timers)
+    i = 0
+    while i < n {
+        tv, _ = list.get(ws.timers, i)
+        wk_timer_free_(wp, tv as *WTimer)
+        i = i + 1
+    }
+    list.free(ws.timers)
+    if ws.cb != 0 { quickjs.release(wp.ctx, ws.cb) }
+    list.free(wp.page_workers)
+    engine_dispose_(wp.ctx)
+    pagegrants.free(wp.grants)
+    free(wp.stack)
+    heap.free(wp)
+    heap.free(ws)
+}
+
+// A timer of the worker's: fn_h (held) called with the array args_h, ms from
+// now, every ms if every is 1. Its id.
+wk_timer_add_(p: *Page, fn_h: int, args_h: int, ms: int, every: int) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    ws = p.wk as *WorkerSelf
+    ws.timer_ids = ws.timer_ids + 1
+    t = heap.new(WTimer)
+    t.id = ws.timer_ids
+    long d = ms
+    t.due_ns = now_mono_ns_() + d * 1000000
+    t.every_ms = 0
+    if every == 1 {
+        t.every_ms = ms
+        if t.every_ms < 1 { t.every_ms = 1 }
+    }
+    t.fn_h = fn_h
+    t.args_h = args_h
+    list.add(ws.timers, t as ptr)
+    return t.id
+}
+
+wk_timer_cancel_(p: *Page, id: int) {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    ws = p.wk as *WorkerSelf
+    n = list.size(ws.timers)
+    i = 0
+    while i < n {
+        tv, _ = list.get(ws.timers, i)
+        t = tv as *WTimer
+        if t.id == id {
+            list.list_remove(ws.timers, i)
+            wk_timer_free_(p, t)
+            return
+        }
+        i = i + 1
+    }
+}
+
+wk_timers_pending_(p: *Page) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    return list.size((p.wk as *WorkerSelf).timers)
+}
+
+now_mono_ns_() -> long {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    return quickjs.now_ns()
+}
+
+// The send of a page's message to a worker, or of a worker's to its page: the
+// caps held, the message made (its buffers copied out), handed to the hub.
+// "" or why not.
+wk_post_(p: *Page, rec: *WorkerRec, dir: int, data: string, views: int) -> string {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    cell = rec.in_n
+    if dir == 1 { cell = rec.out_n }
+    if sync.atomic_load(cell) >= WORKER_QUEUE_MAX { return "postMessage: ${WORKER_QUEUE_MAX} messages are queued and not yet taken" }
+    m, why = wmsg_from_js_(p, rec.id, dir, WK_MESSAGE, data, views)
+    if why != "" { return why }
+    _a = sync.atomic_add(cell, 1)
+    hub = rec.hub
+    hub ! WhPut { m: m }
+    return ""
+}
+
+// --- the host functions: the page's (__sae_worker) ---
+
+// __sae_worker.start(url, name): a new worker's id. Throws a TypeError for a
+// URL the page may not run, a RangeError past WORKERS_MAX.
+sae_worker_start(p: *Page, this_val: int, argv: int) -> int {
+    seal except WORKERS_MAX, WorkerRec, arg_str_, browser_of_, list, quickjs, sae_throw_type_error, worker_resolve_, worker_spawn_
+    ctx = p.ctx
+    argc = quickjs.arg_count(ctx, argv)
+    if list.size(p.page_workers) >= WORKERS_MAX { return quickjs.throw_error(ctx, "RangeError", "new Worker: a page may have ${WORKERS_MAX} workers at once") }
+    url, why = worker_resolve_(browser_of_(p), p.url, arg_str_(ctx, argv, argc, 0))
+    if why != "" { return sae_throw_type_error(ctx, why) }
+    rp, serr = worker_spawn_(p, url, arg_str_(ctx, argv, argc, 1))
+    if serr != "" { return sae_throw_type_error(ctx, serr) }
+    return quickjs.new_int(ctx, (rp as *WorkerRec).id)
+}
+
+// __sae_worker.post(id, data, views): the clone and its buffers to the
+// worker. A worker that has ended takes nothing, and nothing is said (the
+// web's). A RangeError past a cap.
+sae_worker_post(p: *Page, this_val: int, argv: int) -> int {
+    seal except arg_int_, arg_str_, quickjs, wk_post_, worker_of_page_
+    ctx = p.ctx
+    argc = quickjs.arg_count(ctx, argv)
+    rec = worker_of_page_(p, arg_int_(ctx, argv, argc, 0, 0))
+    if rec == null { return 0 }
+    views = 0
+    if argc > 2 { views = quickjs.arg(ctx, argv, 2) }
+    why = wk_post_(p, rec, 0, arg_str_(ctx, argv, argc, 1), views)
+    if views != 0 { quickjs.release(ctx, views) }
+    if why != "" { return quickjs.throw_error(ctx, "RangeError", why) }
+    return 0
+}
+
+// __sae_worker.terminate(id): the worker stopped now; nothing more of it.
+sae_worker_terminate(p: *Page, this_val: int, argv: int) -> int {
+    seal except arg_int_, quickjs, worker_end_, worker_of_page_
+    ctx = p.ctx
+    argc = quickjs.arg_count(ctx, argv)
+    rec = worker_of_page_(p, arg_int_(ctx, argv, argc, 0, 0))
+    if rec != null { worker_end_(p, rec, 1) }
+    return 0
+}
+
+// __sae_worker.listen(fn): the page's dispatcher, fn(id, kind, data, views).
+sae_worker_listen(p: *Page, this_val: int, argv: int) -> int {
+    seal except hold_arg_, is_fn_arg_, quickjs, sae_throw_type_error
+    ctx = p.ctx
+    if quickjs.arg_count(ctx, argv) < 1 || is_fn_arg_(ctx, argv, 0) == 0 { return sae_throw_type_error(ctx, "__sae_worker.listen(fn): fn must be a function") }
+    if p.worker_cb != 0 { quickjs.release(ctx, p.worker_cb) }
+    p.worker_cb = hold_arg_(ctx, argv, 0)
+    return 0
+}
+
+// --- the host functions: the worker's own (its section of the spec) ---
+
+// __sae_self.post(data, views): the clone and its buffers to the page.
+sae_self_post(p: *Page, this_val: int, argv: int) -> int {
+    seal except WorkerRec, WorkerSelf, arg_str_, quickjs, wk_post_
+    ctx = p.ctx
+    argc = quickjs.arg_count(ctx, argv)
+    ws = p.wk as *WorkerSelf
+    views = 0
+    if argc > 1 { views = quickjs.arg(ctx, argv, 1) }
+    why = wk_post_(p, ws.rec as *WorkerRec, 1, arg_str_(ctx, argv, argc, 0), views)
+    if views != 0 { quickjs.release(ctx, views) }
+    if why != "" { return quickjs.throw_error(ctx, "RangeError", why) }
+    return 0
+}
+
+// __sae_self.close(): the worker ends once this task is done.
+sae_self_close(p: *Page, this_val: int, argv: int) -> int {
+    seal except WorkerSelf
+    ws = p.wk as *WorkerSelf
+    ws.closing = 1
+    return 0
+}
+
+// __sae_self.listen(fn): the worker's dispatcher, fn(kind, data, views).
+sae_self_listen(p: *Page, this_val: int, argv: int) -> int {
+    seal except WorkerSelf, hold_arg_, is_fn_arg_, quickjs, sae_throw_type_error
+    ctx = p.ctx
+    if quickjs.arg_count(ctx, argv) < 1 || is_fn_arg_(ctx, argv, 0) == 0 { return sae_throw_type_error(ctx, "__sae_self.listen(fn): fn must be a function") }
+    ws = p.wk as *WorkerSelf
+    if ws.cb != 0 { quickjs.release(ctx, ws.cb) }
+    ws.cb = hold_arg_(ctx, argv, 0)
+    return 0
+}
+
+// __sae_self.name(): what the page named it (new Worker(url, { name })).
+sae_self_name(p: *Page, this_val: int, argv: int) -> int {
+    seal except WorkerRec, WorkerSelf, quickjs
+    ws = p.wk as *WorkerSelf
+    return quickjs.new_string(p.ctx, (ws.rec as *WorkerRec).name)
+}
+
+// A worker's setTimeout and setInterval: its own queue, run by its thread.
+sae_wk_set_timeout(p: *Page, this_val: int, argv: int) -> int {
+    seal except ESC_TIMERS_MAX, delay_arg_, held_fn_, quickjs, rest_args_, sae_throw_type_error, wk_timer_add_, wk_timers_pending_
+    ctx = p.ctx
+    argc = quickjs.arg_count(ctx, argv)
+    if wk_timers_pending_(p) >= ESC_TIMERS_MAX { return quickjs.throw_error(ctx, "RangeError", "setTimeout: ${ESC_TIMERS_MAX} timers are pending") }
+    ref = held_fn_(ctx, argv, argc, 0)
+    if ref == 0 { return sae_throw_type_error(ctx, "setTimeout(fn, ms, ...args): fn must be a function (sae does not eval a string)") }
+    return quickjs.new_int(ctx, wk_timer_add_(p, ref, rest_args_(p, argv, argc, 2), delay_arg_(ctx, argv, argc, 1), 0))
+}
+
+sae_wk_set_interval(p: *Page, this_val: int, argv: int) -> int {
+    seal except ESC_TIMERS_MAX, delay_arg_, held_fn_, quickjs, rest_args_, sae_throw_type_error, wk_timer_add_, wk_timers_pending_
+    ctx = p.ctx
+    argc = quickjs.arg_count(ctx, argv)
+    if wk_timers_pending_(p) >= ESC_TIMERS_MAX { return quickjs.throw_error(ctx, "RangeError", "setInterval: ${ESC_TIMERS_MAX} timers are pending") }
+    ref = held_fn_(ctx, argv, argc, 0)
+    if ref == 0 { return sae_throw_type_error(ctx, "setInterval(fn, ms, ...args): fn must be a function (sae does not eval a string)") }
+    return quickjs.new_int(ctx, wk_timer_add_(p, ref, rest_args_(p, argv, argc, 2), delay_arg_(ctx, argv, argc, 1), 1))
+}
+
+sae_wk_clear_timer(p: *Page, this_val: int, argv: int) -> int {
+    seal except delay_arg_, quickjs, wk_timer_cancel_
+    ctx = p.ctx
+    argc = quickjs.arg_count(ctx, argv)
+    if argc < 1 { return 0 }
+    wk_timer_cancel_(p, delay_arg_(ctx, argv, argc, 0))
+    return 0
+}
+
 // --- capabilities (the kernel side; docs/app-capabilities.md) ---
 
 // The http, fs and shell grants live in services/net, services/files and
@@ -11037,6 +11982,16 @@ engine_new_(mem_bytes: long) -> ptr {
 
 // The page's time limit for one entry into its JS, in ms: PAGE_TIME_MS, or
 // SAE_PAGE_TIME_MS (specs use a short one).
+// A worker entry's limit: SAE_WORKER_TIME_MS, else WORKER_TIME_MS.
+worker_time_ms_() -> int {
+    tv = env_("SAE_WORKER_TIME_MS")
+    if tv != "" {
+        n, nerr = string.to_int(tv)
+        if nerr == "" && n > 0 { return n }
+    }
+    return WORKER_TIME_MS
+}
+
 page_time_ms_() -> int {
     tv = env_("SAE_PAGE_TIME_MS")
     if tv != "" {
@@ -11063,7 +12018,9 @@ entry_begin_(p: *Page) -> long {
     // browser can say whether any page's JS is running (the kernel's ticks
     // wait for it to be 0, "kernel_tick_ok_").
     p.entry_depth = p.entry_depth + 1
-    browser_of_(p).entry_depth = browser_of_(p).entry_depth + 1
+    // A worker's entries run on its own thread: the browser's count (the UI
+    // thread's) is not theirs to touch, and their limit is the workers'.
+    if p.wk == null { browser_of_(p).entry_depth = browser_of_(p).entry_depth + 1 }
     prev = quickjs.deadline_ns(p.ctx)
     // The outermost entry into a page puts the page's grant list in force
     // (services/pagegrants): sae's own std operations on this thread, until
@@ -11076,13 +12033,15 @@ entry_begin_(p: *Page) -> long {
     if p.entry_depth == 1 { sandbox_push(p.grants) }
     if prev != 0 { return prev }
     quickjs.clear_interrupted(p.ctx)
-    quickjs.set_deadline_ns(p.ctx, quickjs.now_ns() + (browser_of_(p).page_time_ms as long) * 1000000)
+    long limit_ms = browser_of_(p).page_time_ms
+    if p.wk != null { limit_ms = browser_of_(p).worker_time_ms }
+    quickjs.set_deadline_ns(p.ctx, quickjs.now_ns() + limit_ms * 1000000)
     return 0
 }
 
 entry_end_(p: *Page, prev: long) {
     p.entry_depth = p.entry_depth - 1
-    browser_of_(p).entry_depth = browser_of_(p).entry_depth - 1
+    if p.wk == null { browser_of_(p).entry_depth = browser_of_(p).entry_depth - 1 }
     if p.entry_depth == 0 { sandbox_pop() }
     if prev == 0 { quickjs.set_deadline_ns(p.ctx, 0) }
 }
@@ -11093,7 +12052,7 @@ entry_end_(p: *Page, prev: long) {
 // exception, a promise job's).
 entry_stopped_(p: *Page, prev: long, what: string) {
     p.entry_depth = p.entry_depth - 1
-    browser_of_(p).entry_depth = browser_of_(p).entry_depth - 1
+    if p.wk == null { browser_of_(p).entry_depth = browser_of_(p).entry_depth - 1 }
     if p.entry_depth == 0 { sandbox_pop() }
     if prev != 0 { return }
     if quickjs.interrupted(p.ctx) != 0 {
@@ -11359,6 +12318,7 @@ const GATE_TAG_ENTRY = 72
 
 struct Gate {
     mode: int
+    section: int // 0 while the spec says a page's scope, 1 once worker_section has begun the worker's
     p: ptr // the page being registered; null when describing
     sp: ptr // the one GateSpace, reused by every space
     en: ptr // the one GateEntry, reused by every entry
@@ -11401,6 +12361,7 @@ gate_new_(mode: int, p: @keep ptr) -> *Gate {
     sp = heap.new(GateSpace)
     en = heap.new(GateEntry)
     g.mode = mode
+    g.section = 0
     g.p = p
     g.sp = sp
     g.en = en
@@ -11463,7 +12424,9 @@ gate_flush_(g: *Gate) {
     if e.open == 0 { return }
     s = g.sp as *GateSpace
     pj = strbuilder.finish(e.params)
-    line = "{\"kind\":${gate_json_(e.kind)},\"space\":${gate_json_(s.name)},\"when\":${gate_json_(when_name_(s.cond))},\"seek\":${gate_json_(s.seek)},\"each\":${s.each},\"reach\":${gate_json_(s.reach)},\"name\":${gate_json_(e.name)},\"arity\":${e.arity},\"params\":[${pj}],\"gives\":${gate_json_(gate_type_name_(e.gives))},\"ts\":${gate_json_(e.ts)},\"sigs\":${gate_json_(e.sigs)},\"promise\":${e.promise},\"doc\":${gate_json_(e.doc)},\"internal\":${e.internal}}\n"
+    when_ = when_name_(s.cond)
+    if g.section == 1 { when_ = "worker" }
+    line = "{\"kind\":${gate_json_(e.kind)},\"space\":${gate_json_(s.name)},\"when\":${gate_json_(when_)},\"seek\":${gate_json_(s.seek)},\"each\":${s.each},\"reach\":${gate_json_(s.reach)},\"name\":${gate_json_(e.name)},\"arity\":${e.arity},\"params\":[${pj}],\"gives\":${gate_json_(gate_type_name_(e.gives))},\"ts\":${gate_json_(e.ts)},\"sigs\":${gate_json_(e.sigs)},\"promise\":${e.promise},\"doc\":${gate_json_(e.doc)},\"internal\":${e.internal}}\n"
     fputs(line, sae_stdout())
     e.open = 0
 }
@@ -11530,6 +12493,23 @@ gate_natives_js_(g: *Gate) -> string {
     return natives_js_(browser_of_(p).native_jobs, p.natives_set)
 }
 
+// The rest of the spec is a worker's scope (docs/design/workers.md): its
+// entries go into a worker's runtime and no page's, and the page's above go
+// into no worker's. Describing, they say "when": "worker".
+worker_section(g: *Gate) {
+    gate_close_space_(g)
+    g.section = 1
+}
+
+// Registering: 1 if the entry in hand is not for the runtime being
+// registered (a page's entry and a worker's runtime, or the other way).
+gate_off_(g: *Gate) -> int {
+    wk = 0
+    if (g.p as *Page).wk != null { wk = 1 }
+    if g.section != wk { return 1 }
+    return 0
+}
+
 gate_end_(g: *Gate) {
     gate_close_space_(g)
     heap.free(g.en)
@@ -11549,7 +12529,9 @@ gate_space_(g: *Gate, name: string, cond: int, seek: string, raw: int, has_obj: 
     s.raw = raw
     s.has_obj = has_obj
     s.each = each
-    if g.mode == G_REGISTER {
+    if g.mode == G_REGISTER && gate_off_(g) == 1 {
+        s.on = 0
+    } else if g.mode == G_REGISTER {
         p = g.p as *Page
         if cond == WHEN_APP_SEEKS_EACH {
             s.names = own_(gate_each_names_(p, seek))
@@ -11655,7 +12637,7 @@ global_fn(_ctx: @keep ptr, g: *Gate, name: string, f: @keep fn(*Page, int, int) 
     gate_close_space_(g)
     if g.mode == G_REGISTER {
         p = g.p as *Page
-        glob_fn_(p, p.ctx, name, arity, f)
+        if gate_off_(g) == 0 { glob_fn_(p, p.ctx, name, arity, f) }
         return g.en
     }
     return gate_begin_(g, "global", name, arity)
@@ -11683,9 +12665,11 @@ patch(_ctx: @keep ptr, g: *Gate, global: string, name: string, f: @keep fn(*Page
     gate_close_space_(g)
     if g.mode == G_REGISTER {
         p = g.p as *Page
-        d, _e = js_get_global_(p, global)
-        reg_(p, p.ctx, d, name, arity, f)
-        quickjs.release(p.ctx, d)
+        if gate_off_(g) == 0 {
+            d, _e = js_get_global_(p, global)
+            reg_(p, p.ctx, d, name, arity, f)
+            quickjs.release(p.ctx, d)
+        }
         return g.en
     }
     s = g.sp as *GateSpace
@@ -11786,7 +12770,7 @@ loader_fn(_ctx: @keep ptr, g: *Gate, name: string, f: @keep fn(*Page, int, int) 
     gate_close_space_(g)
     if g.mode == G_REGISTER {
         p = g.p as *Page
-        p.mod_get = host_fn_(p, p.ctx, name, arity, f)
+        if gate_off_(g) == 0 { p.mod_get = host_fn_(p, p.ctx, name, arity, f) }
         return g.en
     }
     s = g.sp as *GateSpace
@@ -11803,7 +12787,7 @@ held_fn(_ctx: @keep ptr, g: *Gate, name: string, f: @keep fn(*Page, int, int) ->
     gate_close_space_(g)
     if g.mode == G_REGISTER {
         p = g.p as *Page
-        p.mod_fail = host_fn_(p, p.ctx, name, arity, f)
+        if gate_off_(g) == 0 { p.mod_fail = host_fn_(p, p.ctx, name, arity, f) }
         return g.en
     }
     e = gate_begin_(g, "held", name, arity)
@@ -13441,6 +14425,29 @@ gate_spec_(g: *Gate) {
         signature("{\n  constructor();\n  readonly encoding: \"utf-8\";\n  encode(input?: string): Uint8Array;\n  encodeInto(source: string, destination: Uint8Array): { read: number; written: number };\n}")
         doc("Text as UTF-8 bytes, a lone surrogate as U+FFFD.")
     }
+    // Workers (docs/design/workers.md): Worker is the prelude's class over the
+    // hidden __sae_worker, which the prelude takes and deletes.
+    provided_class(g, "Worker", 1) {
+        arg("url", T_STR)
+        signature("{\n  constructor(url: string, options?: { name?: string; type?: \"classic\" });\n  onmessage: ((ev: { type: \"message\"; data: any; target: Worker }) => void) | null;\n  onmessageerror: ((ev: { type: \"messageerror\"; data: undefined; target: Worker }) => void) | null;\n  onerror: ((ev: { type: \"error\"; message: string; filename: string; target: Worker; preventDefault(): void }) => void) | null;\n  postMessage(message: any, transfer?: ArrayBuffer[] | { transfer?: ArrayBuffer[] }): void;\n  terminate(): void;\n  addEventListener(type: \"message\" | \"messageerror\" | \"error\", fn: (ev: any) => void, options?: boolean | { once?: boolean; capture?: boolean }): void;\n  removeEventListener(type: \"message\" | \"messageerror\" | \"error\", fn: (ev: any) => void, options?: boolean | { capture?: boolean }): void;\n}")
+        doc("A script of this page's run in a runtime of its own on a thread of its own: messages only, structured clones, ArrayBuffers transferred (detached here). It has no ui, vg, gfx, storage or http (sae-worker.d.ts).")
+    }
+    raw_space(g, "__sae_worker", WHEN_ALWAYS, "") {
+        reach("WORKERS_MAX, WorkerRec, wk_post_, worker_end_, worker_of_page_")
+        reach("worker_resolve_, worker_spawn_")
+        api("start", sae_worker_start, 2) {
+            arg("url", T_STR)
+            arg("name", T_STR)
+            gives(T_INT)
+        }
+        api("post", sae_worker_post, 3) {
+            arg("id", T_INT)
+            arg("data", T_STR)
+            arg("views", T_ANY)
+        }
+        api("terminate", sae_worker_terminate, 1) { arg("id", T_INT) }
+        api("listen", sae_worker_listen, 1) { arg("fn", T_FN) }
+    }
     // gfx: 3D scenes a page describes and ae3d draws (docs/gpu-pages.md): a
     // batch a frame in ae3d.batch's layout, as three.js's AeRenderer writes it.
     space(g, "gfx", WHEN_ALWAYS, "") {
@@ -14018,6 +15025,101 @@ gate_spec_(g: *Gate) {
         arg("e", T_ANY)
         doc("What the engine calls when a page's top-level await rejects (a page cannot name it).")
     }
+    // ===== a worker's scope (docs/design/workers.md) =====
+    // What a worker's own runtime gets, and nothing above: no ui, vg, gfx,
+    // storage, browserContext, clipboard, http or Worker. Its global is self;
+    // the prelude's web half makes postMessage, close and its events over the
+    // hidden __sae_self, which it takes and deletes.
+    worker_section(g)
+    raw_space(g, "__sae_self", WHEN_ALWAYS, "") {
+        reach("WorkerRec, WorkerSelf, wk_post_")
+        api("post", sae_self_post, 2) {
+            arg("data", T_STR)
+            arg("views", T_ANY)
+        }
+        api("close", sae_self_close, 0) { }
+        api("listen", sae_self_listen, 1) { arg("fn", T_FN) }
+        api("name", sae_self_name, 0) { gives(T_STR) }
+    }
+    global_reach(g, "wk_timer_add_, wk_timer_cancel_, wk_timers_pending_")
+    global_fn(g, "print", js_print, 1) {
+        opt("value", T_ANY)
+        rest("more")
+        doc("Writes its arguments, space-separated, and a newline, to the browser's standard output; objects as JSON.")
+    }
+    global_fn(g, "setTimeout", sae_wk_set_timeout, 2) {
+        arg("fn", T_FN)
+        opt("ms", T_DELAY)
+        rest("args")
+        gives(T_TIMER)
+        doc("Calls fn(...args) once, ms milliseconds from now, on the worker's own timer queue.")
+    }
+    global_fn(g, "setInterval", sae_wk_set_interval, 2) {
+        arg("fn", T_FN)
+        opt("ms", T_DELAY)
+        rest("args")
+        gives(T_TIMER)
+        doc("Calls fn(...args) every ms milliseconds until cleared.")
+    }
+    global_fn(g, "clearTimeout", sae_wk_clear_timer, 1) {
+        opt("id", T_TIMER)
+        doc("Stops a timer from setTimeout; another id, or none, is ignored.")
+    }
+    global_fn(g, "clearInterval", sae_wk_clear_timer, 1) {
+        opt("id", T_TIMER)
+        doc("Stops a timer from setInterval; another id, or none, is ignored.")
+    }
+    patch(g, "Date", "now", js_date_now, 0) {
+        gives(T_NUM)
+        doc("Milliseconds since the epoch, on sae's clock.")
+    }
+    space(g, "performance", WHEN_ALWAYS, "") {
+        reach("esc_perf_now_")
+        api("now", js_performance_now, 0) {
+            gives(T_NUM)
+            doc("Milliseconds on sae's clock, with the fraction.")
+        }
+    }
+    provided_global(g, "postMessage", 2) {
+        arg("message", T_ANY)
+        opt("transfer", T_ANY)
+        signature("(message: any, transfer?: ArrayBuffer[] | { transfer?: ArrayBuffer[] }): void")
+        doc("Sends a structured clone of message to the page's Worker; each ArrayBuffer of transfer arrives once and is detached here.")
+    }
+    provided_global(g, "close", 0) {
+        signature("(): void")
+        doc("Ends the worker once the task running now is done.")
+    }
+    provided_global(g, "addEventListener", 3) {
+        arg("type", T_STR)
+        arg("fn", T_FN)
+        opt("options", T_ANY)
+        signature("(type: \"message\" | \"messageerror\", fn: (ev: MessageEvent) => void, options?: boolean | { once?: boolean; capture?: boolean }): void")
+        doc("Calls fn(ev) for each message the page sends (messageerror: one that could not be rebuilt here).")
+    }
+    provided_global(g, "removeEventListener", 3) {
+        arg("type", T_STR)
+        arg("fn", T_FN)
+        opt("options", T_ANY)
+        signature("(type: \"message\" | \"messageerror\", fn: (ev: MessageEvent) => void, options?: boolean | { capture?: boolean }): void")
+        doc("Stops calling fn.")
+    }
+    provided_class(g, "AbortController", 0) {
+        signature("{\n  constructor();\n  readonly signal: AbortSignal;\n  abort(reason?: any): void;\n}")
+        doc("Makes an AbortSignal and aborts it.")
+    }
+    provided_class(g, "AbortSignal", 0) {
+        signature("{\n  private constructor();\n  readonly aborted: boolean;\n  readonly reason: any;\n  onabort: ((ev: { type: \"abort\"; target: AbortSignal }) => void) | null;\n  throwIfAborted(): void;\n  addEventListener(type: \"abort\", fn: ((ev: { type: \"abort\"; target: AbortSignal }) => void) | { handleEvent(ev: { type: \"abort\"; target: AbortSignal }): void }, options?: boolean | { once?: boolean; capture?: boolean; signal?: AbortSignal }): void;\n  removeEventListener(type: \"abort\", fn: any, options?: boolean | { capture?: boolean }): void;\n  dispatchEvent(ev: { type: string }): boolean;\n  static abort(reason?: any): AbortSignal;\n  static timeout(ms: number): AbortSignal;\n  static any(signals: Iterable<AbortSignal>): AbortSignal;\n}")
+        doc("Whether, and why, an operation was aborted: from an AbortController, or AbortSignal.abort, timeout (a DOMException TimeoutError after ms) or any.")
+    }
+    provided_class(g, "TextDecoder", 0) {
+        signature("{\n  constructor(label?: string, options?: { fatal?: boolean; ignoreBOM?: boolean });\n  readonly encoding: \"utf-8\";\n  readonly fatal: boolean;\n  readonly ignoreBOM: boolean;\n  decode(input?: ArrayBuffer | ArrayBufferView, options?: { stream?: boolean }): string;\n}")
+        doc("UTF-8 bytes as text, as the WHATWG Encoding standard decodes them: U+FFFD for each malformed sequence (fatal: a TypeError instead). UTF-8 only; another label is a RangeError.")
+    }
+    provided_class(g, "TextEncoder", 0) {
+        signature("{\n  constructor();\n  readonly encoding: \"utf-8\";\n  encode(input?: string): Uint8Array;\n  encodeInto(source: string, destination: Uint8Array): { read: number; written: number };\n}")
+        doc("Text as UTF-8 bytes, a lone surrogate as U+FFFD.")
+    }
 }
 
 // Install the spec's names in a page's runtime.
@@ -14135,6 +15237,9 @@ page_new_(b: *Browser, url: string, absent: string, http_scopes: string, seeks: 
     p.gfx_ids = 0
     p.ae = null
     p.entry_depth = 0
+    p.page_workers = list.new()
+    p.worker_cb = 0
+    p.wk = null
     esc_coarse_decide_(b)
     p.storage_dir = own_(storage_dir_(b, url, partition))
     _sd = fs.mkdir_p(p.storage_dir)
@@ -14169,6 +15274,7 @@ page_free_(p: *Page) {
     // A page's timers and animation frames stop with it: a tick after this
     // would call into a freed runtime.
     timers_free_(p)
+    workers_page_free_(p)   // its workers stop with it (docs/design/workers.md)
     modules_free_(p)   // wave1/imports: its module registry
     raster_page_free_(p)   // wave1/raster: its rasters' buffers
     gfx_page_free_(p)   // wave1/gfx: its scenes and what they hold
@@ -15011,6 +16117,11 @@ browser_new_() -> *Browser {
     b.sqlite_jobs = sqlite_jobs_new_()
     b.native_jobs = native_jobs_new_()
     b.http_jobs = http_jobs_new_()
+    b.worker_hub = null
+    b.worker_ids = 0
+    b.workers = list.new()
+    b.worker_timer = 0
+    b.worker_time_ms = worker_time_ms_()
     b.app_dir = ""
     b.app_name = ""
     b.app_key = ""
@@ -15217,6 +16328,9 @@ sae_main(arg1: string, arg2: string, exe: string, ctl: @keep ptr, bus_flag: int,
     if sqlite_why != "" { sqlite_refuse_app_(b, sqlite_why) } else { go_(b, start_url) }   // wave1/sqlite
 
     if env_("SAE_NO_WINDOW") != "" {
+        // No UI loop runs: a page's workers are pumped until they end (a
+        // dump, a test), for at most 20 s.
+        workers_headless_(b, 20000)
         if b.page != null { page_free_(b.page as *Page) }
         if b.last_ok == 1 { return 0 }
         return 1

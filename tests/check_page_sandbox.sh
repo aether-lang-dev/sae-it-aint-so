@@ -32,9 +32,10 @@ expect() {
 }
 
 # Who reads the environment (env_ and os.getenv), and who calls those readers.
-expect env_ "app_data_dir_ browser_new_ bus_ui_ clock_start_ control_gone_ esc_coarse_decide_ gfx_configure_ home_dir_ lib_dir_ page_time_ms_ read_capabilities_ sae_main storage_dir_ temp_dir_"
+expect env_ "app_data_dir_ browser_new_ bus_ui_ clock_start_ control_gone_ esc_coarse_decide_ gfx_configure_ home_dir_ lib_dir_ page_time_ms_ read_capabilities_ sae_main storage_dir_ temp_dir_ worker_time_ms_"
 expect os.getenv "env_"
 expect page_time_ms_ "browser_new_"
+expect worker_time_ms_ "browser_new_"
 expect storage_dir_ "page_new_ sqlite_start_"
 expect home_dir_ "app_data_dir_ read_capabilities_ storage_dir_"
 expect temp_dir_ "read_capabilities_"
@@ -50,7 +51,7 @@ expect gfx_configure_ "sae_main"
 #    kernel's timers on the page's stack, under the page's grants; each tick
 #    begins by returning while b.entry_depth is above 0, and so does the
 #    navigation timer's closure. A tick added without the guard fails here.
-for fn in bus_tick_ backend_tick_ sqlite_poll_ http_poll_ later_tick_ gfx_tick_; do
+for fn in bus_tick_ backend_tick_ sqlite_poll_ http_poll_ later_tick_ gfx_tick_ workers_poll_; do
     first=$(awk -v N="$fn" '
         index($0, N "(") == 1 { inside = 1; next }
         inside && /^[ \t]*\/\// { next }
@@ -64,7 +65,7 @@ for fn in bus_tick_ backend_tick_ sqlite_poll_ http_poll_ later_tick_ gfx_tick_;
 done
 # every ui.timer / ui.on_frame the kernel arms: a tick function named above, or the
 # one listed here (the navigation timer's closure checks the guard inline)
-ticks=$(grep -n "ui\.timer(" "$F" | grep -v "^[0-9]*:[ \t]*//" | grep -v "bus_tick_(b)\|backend_tick_(b)\|sqlite_poll_(b)\|http_poll_(hb)\|later_tick_(b)\|gfx_tick_(b)\|b.nav_timer = ui.timer(1")
+ticks=$(grep -n "ui\.timer(" "$F" | grep -v "^[0-9]*:[ \t]*//" | grep -v "bus_tick_(b)\|backend_tick_(b)\|sqlite_poll_(b)\|http_poll_(hb)\|later_tick_(b)\|gfx_tick_(b)\|workers_poll_(b)\|b.nav_timer = ui.timer(1")
 if [ -n "$ticks" ]; then echo "FAIL a kernel timer that is not one of the guarded ticks:"; echo "$ticks"; fail=1
 else echo "ok   every kernel timer is a guarded tick"; fi
 nav=$(grep -A3 "b.nav_timer = ui.timer(1" "$F" | grep -c "if b.entry_depth > 0 { return }")

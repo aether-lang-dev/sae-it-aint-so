@@ -216,5 +216,19 @@ main() {
             spec.assert_contains(l, "cap_storage: refused: after 4 MB: ", "the fifth megabyte was refused")
         }
     }
+    spec.describe(fw, "the escape corpus: workers (docs/design/workers.md)") {
+        spec.it("from a worker, reach what only a page has") callback {
+            l = attempt("worker_reach", "")
+            spec.assert_str_eq(l, "worker_reach: refused: none of them is there", "a worker has no ui, vg, gfx, storage, http or Worker, by any name")
+        }
+        spec.it("reach a worker by a forged handle or the host's hidden object") callback {
+            l = attempt("worker_forge", "")
+            spec.assert_str_eq(l, "worker_forge: refused: no raw, postMessage TypeError, terminate TypeError, no-url TypeError", "only the page's own Worker objects reach a worker")
+        }
+        spec.it("more workers, and more queued messages, than the caps (8 and 4096)") callback {
+            l = attempt("worker_flood", "")
+            spec.assert_str_eq(l, "worker_flood: refused: 8 workers then RangeError, 4096 messages then RangeError", "each cap a RangeError")
+        }
+    }
     return spec.run_summary(fw)
 }

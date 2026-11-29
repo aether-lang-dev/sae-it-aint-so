@@ -143,6 +143,15 @@ aborted in flight, the callback runs once, `res.ok` false and `res.error`
 `"aborted: <reason>"`, and the request leaves the page's in-flight count.
 `tests/spec_webapis.ae` (site/webapis.ts) holds each.
 
+Workers added one global, on the list too: `Worker` (docs/design/workers.md).
+A worker is a script of the page's in a runtime of its own on a thread of its
+own: messages only (structured clones, `ArrayBuffer`s transferred and detached
+at the sender), its own timers, `print`, `performance.now`, `Date.now` and the
+four web objects above, and none of a page's objects (no `ui`, `vg`, `gfx`,
+`storage`, `http` or nested `Worker`): the gate spec's worker section says its
+scope, `sae-worker.d.ts` declares it, and `tests/check_gate.sh` holds a live
+worker to it. `tests/spec_workers.ae` (site/workers.ts) holds the rest.
+
 **From sae on every page:** `http` to the page's own origin (an app's
 pages have none). **Only when sought and granted:** `http` past it
 (browser: other origins with their consent, the CORS-alike; app:

@@ -6,16 +6,20 @@
 // lowerer's refusal of unsought names does not apply. For sqlite and natives,
 // whose members are objects of the page's own names, the members' members
 // too. A page that imports (a wrapped page) also has the module loader's
-// object, $sae, and prints it.
+// object, $sae, and prints it. Run as a worker (dump.sh's worker mode), it
+// prints a worker's scope, and ends the worker.
 const names = ["ui", "vg", "gfx", "storage", "browserContext", "performance", "print",
   "setTimeout", "setInterval", "clearTimeout", "clearInterval",
   "requestAnimationFrame", "cancelAnimationFrame",
   "state", "computed", "bind", "bind_enabled", "bind_hidden", "each", "batch",
-  "AbortController", "AbortSignal", "TextDecoder", "TextEncoder",
+  "AbortController", "AbortSignal", "TextDecoder", "TextEncoder", "Worker",
+  // a worker's own scope (docs/design/workers.md): its page has none of these
+  "postMessage", "close", "addEventListener", "removeEventListener",
   "http", "fs", "documents", "clipboard", "bus", "backend", "printing", "shell",
   "sqlite", "natives",
   // the hidden objects a wrapper takes and deletes: a page must never see one
   "__sae_documents", "__sae_clipboard", "__sae_bus", "__sae_backend", "__sae_natives",
+  "__sae_worker", "__sae_self",
   // the sandbox probe: there only in a test build that switches it on
   "__sae_probe"];
 const g: any = globalThis;
@@ -43,3 +47,4 @@ if (loader !== undefined) {
   for (const k of Reflect.ownKeys(loader).map((x) => String(x)).sort()) print(`M $sae.${k} ${shape(loader[k])}`);
 }
 print(`M Date.now ${shape(Date.now)}`);
+if (typeof (globalThis as any).postMessage === "function" && typeof (globalThis as any).close === "function") (globalThis as any).close();

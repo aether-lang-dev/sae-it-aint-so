@@ -578,6 +578,17 @@ declare class TextEncoder {
   encode(input?: string): Uint8Array;
   encodeInto(source: string, destination: Uint8Array): { read: number; written: number };
 }
+/** A script of this page's run in a runtime of its own on a thread of its own: messages only, structured clones, ArrayBuffers transferred (detached here). It has no ui, vg, gfx, storage or http (sae-worker.d.ts). */
+declare class Worker {
+  constructor(url: string, options?: { name?: string; type?: "classic" });
+  onmessage: ((ev: { type: "message"; data: any; target: Worker }) => void) | null;
+  onmessageerror: ((ev: { type: "messageerror"; data: undefined; target: Worker }) => void) | null;
+  onerror: ((ev: { type: "error"; message: string; filename: string; target: Worker; preventDefault(): void }) => void) | null;
+  postMessage(message: any, transfer?: ArrayBuffer[] | { transfer?: ArrayBuffer[] }): void;
+  terminate(): void;
+  addEventListener(type: "message" | "messageerror" | "error", fn: (ev: any) => void, options?: boolean | { once?: boolean; capture?: boolean }): void;
+  removeEventListener(type: "message" | "messageerror" | "error", fn: (ev: any) => void, options?: boolean | { capture?: boolean }): void;
+}
 declare const gfx: {
   /** A scene w x h pixels that the page's batches describe; its handle. At most 4 a page, 4096 px each way. */
   scene(w: number, h: number): number;

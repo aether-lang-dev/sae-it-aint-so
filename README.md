@@ -257,6 +257,28 @@ A signal already aborted sends nothing; one aborted in flight gives the
 callback its answer at once, and the request leaves the page's in-flight
 count (unlike `cancel()`, after which the callback never runs).
 
+### Workers
+
+Heavy work that would freeze the window (a page's JavaScript runs on the UI
+thread, each entry under a 5 s limit) goes to a `Worker`: a script of the
+page's run in a runtime of its own on a thread of its own, sharing nothing
+with the page and talking to it by messages (docs/design/workers.md):
+
+```ts
+const w = new Worker("parse.js");                 // resolved as an import is: this origin
+w.onmessage = (ev) => use(ev.data);
+w.onerror = (ev) => print(ev.message);
+w.postMessage({ buffer }, [buffer]);              // a structured clone; buffer transferred
+```
+
+In the worker, `onmessage = (ev) => postMessage(work(ev.data), [out.buffer])`,
+and `close()`. It has its own timers, `print`, `performance.now` and the web
+objects above, and nothing of a page's: no `ui`, `vg`, `gfx`, `storage`,
+`http` (the page fetches and transfers) or nested `Worker`
+(`sae-worker.d.ts`). A worker is a classic script (bundle its imports); its
+entries have 5 minutes each (`SAE_WORKER_TIME_MS`); a page may have 8 at
+once; each ends with `terminate()`, `close()` or its page.
+
 Where a page may reach is the kernel's decision, behind each function's seal: in
 the browser, the page's own origin, and any other origin that consents to
 that page with a `Sae-Allow-Origin` header on its answer (the CORS-alike,
@@ -475,7 +497,7 @@ A page says at its top which privileges it seeks, one per line:
 
 `ui`, `vg`, `http` (its own origin), `storage`, `browserContext`, the
 timer globals (`setTimeout` and friends, page-scoped, so never sought) and
-`AbortController`, `AbortSignal`, `TextDecoder` and `TextEncoder` every page has; an object it does not seek it does not have, by any route
+`AbortController`, `AbortSignal`, `TextDecoder`, `TextEncoder` and `Worker` every page has; an object it does not seek it does not have, by any route
 (`tests/spec_globals.ae` holds the whole global surface to a list, in both
 modes). A page that
 names `fs` or `shell` without seeking it is refused when it is read

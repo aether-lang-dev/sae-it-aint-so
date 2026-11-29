@@ -20,6 +20,8 @@
 #               missing or older than the sources)
 #   probe       a page from a file, with the sandbox probe switched on
 #   module      a page from a file that imports a module (it has $sae)
+#   worker      the dump run in a worker of a page from a file: a worker's
+#               own scope (docs/design/workers.md)
 # Used by tests/check_gate.sh.
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SAE=${SAE:-$ROOT/target/build/bin/sae}
@@ -90,6 +92,12 @@ probe)
     mkdir -p "$W/canary"
     cp "$ROOT/tests/gate/dump.ts" "$W/dump.ts"
     cd "$W" && SAE_SANDBOX_PROBE="$W/canary" AETHER_UI_TEST_PORT=1 exec "$SAE" dump.ts ;;
+worker)
+    # the dump run in a worker: the page only starts it (headless, sae pumps
+    # the worker until it closes)
+    cp "$ROOT/tests/gate/dump.ts" "$W/dump.ts"
+    echo 'new Worker("dump.ts").onerror = (ev: any) => print(`worker error: ${ev.message}`);' > "$W/page.ts"
+    cd "$W" && exec "$SAE" page.ts ;;
 module)
     { echo 'import "./gatemod.ts";'; cat "$ROOT/tests/gate/dump.ts"; } > "$W/dump.ts"
     echo 'export const gatemod = 1;' > "$W/gatemod.ts"

@@ -1,0 +1,74 @@
+// spec_workers.ae — workers (docs/design/workers.md; site/workers.ts and its
+// scripts in site/workers/): a worker's scope, messages both ways as
+// structured clones, ArrayBuffers transferred (detached at the sender), the
+// refusals at postMessage, error events (an exception in a handler, a script
+// that is not there, one that imports), terminate(), a worker computing for
+// 8 s (past a page entry's 5 s limit) while the page's timers tick and its
+// button answers, the caps, and a worker stopped by its page going.
+//   tests/run_spec.sh spec_workers
+import std.spec
+import saedriver as b
+import uidriver
+
+// The page printed "K <what>: <expected>".
+saw(what: string, expected: string, secs: int) {
+    spec.assert_true(b.wait_for_console_secs("K ${what}: ${expected}\n", secs) == 1,
+        "${what}: ${expected} (saw: ${b.console_after("K ${what}: ", 1)})")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "workers: a runtime of its own, messages only") {
+        spec.it("a worker's scope: its own globals, none of a page's") callback {
+            b.navigate(b.test_url("/workers"))
+            spec.assert_true(b.wait_for_text("workers: ready"), "the page ran to its end")
+            saw("scope", "scoped self=true ui=undefined vg=undefined gfx=undefined storage=undefined browserContext=undefined http=undefined Worker=undefined requestAnimationFrame=undefined state=undefined clipboard=undefined postMessage=function close=function setTimeout=function TextDecoder=function AbortController=function print=function performance=object", 20)
+        }
+        spec.it("messages both ways: a structured clone keeps what the web's does") callback {
+            saw("clone", "true 1.5 true -Infinity true true true true 3 false three 86400000 a+b/gi one true 1+two true too far boxed 1.5,-2.25 2@1=8 true true", 20)
+            saw("echo order", "0,1,2,3,4", 20)
+        }
+        spec.it("an ArrayBuffer transferred: copied once, detached at the sender") callback {
+            saw("transfer sent", "byteLength here 0, view length 0", 20)
+            saw("transfer", "1048576 bytes, sum matches, worker kept 1048576", 20)
+            saw("transfer back", "ca fe, the worker's own byteLength 0", 20)
+        }
+        spec.it("what cannot be cloned or transferred is refused at postMessage") callback {
+            saw("refuse function", "DataCloneError: a function could not be cloned", 10)
+            saw("refuse symbol", "DataCloneError: a symbol could not be cloned", 10)
+            saw("refuse promise", "DataCloneError: a Promise could not be cloned", 10)
+            saw("refuse twice", "DataCloneError: an ArrayBuffer is listed twice in the transfer list", 10)
+            saw("refuse not a buffer", "DataCloneError: a transfer list's Uint8Array could not be cloned", 10)
+        }
+        spec.it("errors: a handler's exception, a missing script, one that imports, a module worker, another origin") callback {
+            saw("error event", "error Error: boom from the worker in workers/throw.ts", 20)
+            saw("after error", "still here: still here?", 20)
+            saw("missing", "<origin>/workers/no_such.ts: answered 404, not 200 (a worker's script must be served as itself)", 20)
+            saw("imports", "<origin>/workers/imports.ts: a worker is a classic script: it cannot import or await at its top level (bundle its imports into one script)", 20)
+            saw("module", "TypeError", 10)
+            saw("other origin", "TypeError", 10)
+            spec.assert_true(b.wait_for_console("sae: uncaught exception in worker "), "sae said so")
+        }
+        spec.it("terminate(): stopped at once, nothing more heard") callback {
+            saw("terminate", "stopped after 3", 20)
+        }
+        spec.it("8 s of computing in a worker: the page's timers tick and its button answers") callback {
+            b.click("Busy")
+            saw("busy", "started", 20)
+            b.click("Poke")
+            spec.assert_true(b.wait_for_text("poked 1"), "the page answered a click while the worker computed")
+            saw("busy done", "worker ran 8 s, page ticks 40 or more, pokes 1", 40)
+        }
+        spec.it("the caps: 8 workers a page, 4096 messages queued for one") callback {
+            saw("worker cap", "8 then RangeError", 20)
+            saw("queue cap", "4096 then RangeError", 20)
+        }
+        spec.it("a worker goes with its page") callback {
+            saw("spin", "spinning", 20)
+            b.navigate(b.test_url("/counter"))
+            spec.assert_true(b.wait_for_console_secs("sae: worker ${b.test_url("/workers/spin.ts")} stopped: its page went", 10) == 1, "its page gone, the spinning worker was stopped")
+        }
+    }
+    return spec.run_summary(fw)
+}

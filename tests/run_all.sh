@@ -106,6 +106,7 @@ spec_interrupted||spec spec_interrupted
 spec_globals||spec spec_globals
 spec_globals[app]|SAE_TEST_APP=tests/apps/globals SAE_APPDATA_DIR=$T/globals-appdata|spec spec_globals
 spec_webapis||spec spec_webapis
+spec_workers||spec spec_workers
 spec_webrules||spec spec_webrules
 spec_webrules[fine]|SAE_COARSE_CLOCKS=0|spec spec_webrules
 spec_webrules[app]|SAE_TEST_APP=tests/apps/clocks|spec spec_webrules

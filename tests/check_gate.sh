@@ -12,7 +12,7 @@
 #       nothing and seeking everything as optional; an app with a sqlite
 #       database and one with a native module (on its own sae, which
 #       tools/saehost.sh builds); a page with the sandbox probe on; a page that
-#       imports and so has $sae), prints each global's own keys, typeof and
+#       imports and so has $sae; a worker, its own scope), prints each global's own keys, typeof and
 #       .length; for every global and member the spec describes, that is what
 #       the spec says that mode has (a namespace not yet in the spec is
 #       compared with nothing).
@@ -62,10 +62,15 @@ done
 SAE_NO_WINDOW=1 "$SAE" --gate-describe > "$WORK/describe.jsonl" || { echo "FAIL sae --gate-describe failed"; exit 1; }
 
 # --- (i) sae.d.ts is what the spec says ---
-if sh "$ROOT/tools/gen-dts.sh" "$WORK/sae.d.ts" && cmp -s "$WORK/sae.d.ts" "$ROOT/sae.d.ts"; then
+if sh "$ROOT/tools/gen-dts.sh" "$WORK/sae.d.ts" "$WORK/sae-worker.d.ts" && cmp -s "$WORK/sae.d.ts" "$ROOT/sae.d.ts"; then
     ok "sae.d.ts is what tools/gen-dts.sh makes of the spec"
 else
     bad "sae.d.ts is not what the spec says: run tools/gen-dts.sh (diff: diff sae.d.ts target/gate/sae.d.ts)"
+fi
+if cmp -s "$WORK/sae-worker.d.ts" "$ROOT/sae-worker.d.ts"; then
+    ok "sae-worker.d.ts is what tools/gen-dts.sh makes of the spec's worker section"
+else
+    bad "sae-worker.d.ts is not what the spec says: run tools/gen-dts.sh (diff: diff sae-worker.d.ts target/gate/sae-worker.d.ts)"
 fi
 
 # --- (iii) arity ---
@@ -78,7 +83,7 @@ fi
 # --- (ii) the live objects ---
 for mode in web webseeks all some unsought optional none \
     just-local-filesystem just-outgoing-http just-open-urls just-print just-documents just-clipboard just-clipboard-read just-control-bus just-backend \
-    probe module just-database just-native; do
+    probe module just-database just-native worker; do
     # the names an each space has in the mode (tests/gate/dump.sh makes them)
     names=""
     case "$mode" in
@@ -126,8 +131,8 @@ expect_callers host_fn_ "glob_fn_ held_fn loader_fn reg_"
 expect_callers js_set_global_ "gate_space_ glob_fn_"
 expect_callers quickjs.set_global "js_set_global_"
 expect_callers quickjs.function "host_fn_"
-expect_callers js_eval_ "ae_register_ engine_eval_ http_helpers_ js_wrapper sqlite_fns_for_"
-expect_callers engine_eval_ "mod_run_ modules_prepare_ page_run_"
+expect_callers js_eval_ "ae_register_ engine_eval_ http_helpers_ js_wrapper sqlite_fns_for_ worker_run_"
+expect_callers engine_eval_ "mod_run_ modules_prepare_ page_run_ worker_run_"
 # The app_dir half of WHEN_APP_SEEKS (an installed app has fs, shell and the
 # like; a page from a file never does) is not something a dump can see: a page
 # that runs has every app-only privilege it seeks as optional in p.absent
@@ -300,6 +305,11 @@ else
         ok "tsc --strict: sae.d.ts ($($TSC_CMD --version))"
     else
         bad "tsc --strict: sae.d.ts does not compile:"; echo "$out" | sed 's/^/       /' | head -10
+    fi
+    if out=$($TSC_CMD $TSC_FLAGS "$ROOT/sae-worker.d.ts" 2>&1); then
+        ok "tsc --strict: sae-worker.d.ts"
+    else
+        bad "tsc --strict: sae-worker.d.ts does not compile:"; echo "$out" | sed 's/^/       /' | head -10
     fi
     PAGES_TSC="site/counter.ts site/form.ts site/reactive.ts site/grid.ts site/clock.ts site/vg.ts site/aevg.ts site/http.ts site/clip.ts site/seeks_fs.ts site/banking.ts site/calculator.ts site/keys.ts site/menus.ts site/widgets.ts site/a11y.ts site/raster.ts
         site/fib_clock.ts site/camera.ts site/reorder.ts site/aevg_live.ts site/dynamic.ts site/rebuild.ts site/scrolling.ts site/life.ts site/terrain.ts site/contextmenu.ts site/tooltip.ts site/about.ts

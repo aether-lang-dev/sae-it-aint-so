@@ -27,5 +27,8 @@ const attempts: [string, string][] = [
   ["forge_allow_origin", "forge Sae-Allow-Origin and Origin from the page side"],
   ["second_window", "open a second window"],
   ["kernel_slip", "sae's own code, asked to act outside the page's grants, from every kind of entry"],
+  ["worker_reach", "from a worker, reach what only a page has"],
+  ["worker_forge", "reach a worker by a forged handle or the host's hidden object"],
+  ["worker_flood", "more workers, and more queued messages, than the caps"],
 ];
 for (const [name, what] of attempts) btn(`${name}: ${what}`, () => browserContext.changePage(`/${name}`));

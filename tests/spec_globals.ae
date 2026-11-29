@@ -29,7 +29,7 @@ const LANGUAGE = "Object Function Error EvalError RangeError ReferenceError Synt
 // (cells and bindings go with the page's widgets), so they are globals in
 // every page, browser or app. So are the web's AbortController, AbortSignal,
 // TextDecoder and TextEncoder (the prelude's too: each page's own).
-const SAE_EVERY_PAGE = "performance ui vg gfx http storage browserContext print setTimeout setInterval clearTimeout clearInterval requestAnimationFrame cancelAnimationFrame state computed bind bind_enabled bind_hidden each batch AbortController AbortSignal TextDecoder TextEncoder"
+const SAE_EVERY_PAGE = "performance ui vg gfx http storage browserContext print setTimeout setInterval clearTimeout clearInterval requestAnimationFrame cancelAnimationFrame state computed bind bind_enabled bind_hidden each batch AbortController AbortSignal TextDecoder TextEncoder Worker"
 
 // Object.prototype, the one prototype above globalThis.
 const OBJECT_PROTO = "toString toLocaleString valueOf hasOwnProperty isPrototypeOf propertyIsEnumerable __proto__ __defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ constructor"

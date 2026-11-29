@@ -511,3 +511,280 @@
 
   Object.assign(globalThis, { AbortController, AbortSignal, TextDecoder, TextEncoder });
 })();
+
+// Workers (docs/design/workers.md): the structured clone both sides make,
+// the page's Worker over the host's __sae_worker, and a worker's own scope
+// (self, postMessage, close, its message events) over __sae_self. The host
+// gives a runtime one of the two and this takes it and deletes it. Each
+// runtime's own: nothing here crosses but the clone's text and its bytes.
+(function () {
+  const pageRaw = globalThis.__sae_worker, selfRaw = globalThis.__sae_self;
+  delete globalThis.__sae_worker;
+  delete globalThis.__sae_self;
+  if (pageRaw === undefined && selfRaw === undefined) return;
+
+  const cloneError = (what) => new DOMException(`${what} could not be cloned`, "DataCloneError");
+  const TYPED = { Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
+    Float32Array, Float64Array, BigInt64Array, BigUint64Array };
+  if (typeof Float16Array === "function") TYPED.Float16Array = Float16Array;
+  const typedName = (v) => { for (const k in TYPED) if (v instanceof TYPED[k]) return k; return ""; };
+  const ERRORS = { Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
+  // What the web will not clone: its platform objects (and the language's
+  // that hold what cannot be copied).
+  const UNCLONABLE = [Promise, WeakMap, WeakSet];
+  if (typeof WeakRef === "function") UNCLONABLE.push(WeakRef);
+  for (const n of ["AbortController", "AbortSignal", "TextDecoder", "TextEncoder"]) {
+    if (typeof globalThis[n] === "function") UNCLONABLE.push(globalThis[n]);
+  }
+
+  // The transfer argument of postMessage: a list, an iterable, or
+  // { transfer: list }.
+  const transferOf = (t) => {
+    if (t === undefined || t === null) return [];
+    if (Array.isArray(t) || typeof t[Symbol.iterator] === "function") return Array.from(t);
+    if (typeof t === "object") return t.transfer === undefined || t.transfer === null ? [] : Array.from(t.transfer);
+    throw new TypeError("postMessage: transfer is a list of ArrayBuffers, or { transfer: [...] }");
+  };
+
+  // value as { json, views, moved }: json a tree of tagged arrays (a value
+  // that is not a JSON one, and every object, is ["tag", ...]), views one
+  // Uint8Array over each ArrayBuffer it holds (the host copies them), moved
+  // the buffers to detach once it has.
+  const encode = (value, transfer) => {
+    const moved = new Set();
+    for (const t of transferOf(transfer)) {
+      if (!(t instanceof ArrayBuffer)) throw cloneError(`a transfer list's ${t && t.constructor ? t.constructor.name : typeof t}`);
+      if (moved.has(t)) throw new DOMException("an ArrayBuffer is listed twice in the transfer list", "DataCloneError");
+      if (t.detached) throw new DOMException("a detached ArrayBuffer cannot be transferred", "DataCloneError");
+      moved.add(t);
+    }
+    const ids = new Map(), buffers = new Map(), views = [];
+    let next = 0;
+    const buf = (b) => {
+      if (b.detached) throw new DOMException("a detached ArrayBuffer cannot be cloned", "DataCloneError");
+      let i = buffers.get(b);
+      if (i === undefined) { i = views.length; buffers.set(b, i); views.push(new Uint8Array(b)); }
+      return i;
+    };
+    const enc = (v) => {
+      switch (typeof v) {
+        case "undefined": return ["u"];
+        case "boolean": case "string": return v;
+        case "number":
+          if (Number.isNaN(v)) return ["n", "NaN"];
+          if (v === Infinity) return ["n", "Infinity"];
+          if (v === -Infinity) return ["n", "-Infinity"];
+          if (v === 0 && 1 / v < 0) return ["n", "-0"];
+          return v;
+        case "bigint": return ["b", v.toString()];
+        case "function": throw cloneError("a function");
+        case "symbol": throw cloneError("a symbol");
+      }
+      if (v === null) return null;
+      const seen = ids.get(v);
+      if (seen !== undefined) return ["R", seen];
+      const id = next++;
+      ids.set(v, id);
+      if (Array.isArray(v)) {
+        const out = new Array(v.length);
+        for (let i = 0; i < v.length; i++) out[i] = i in v ? enc(v[i]) : ["h"];
+        return ["a", id, out];
+      }
+      if (v instanceof ArrayBuffer) return ["B", id, buf(v)];
+      if (typeof SharedArrayBuffer === "function" && v instanceof SharedArrayBuffer) throw cloneError("a SharedArrayBuffer");
+      if (ArrayBuffer.isView(v)) {
+        if (v instanceof DataView) return ["V", id, buf(v.buffer), v.byteOffset, v.byteLength];
+        return ["T", id, typedName(v), buf(v.buffer), v.byteOffset, v.length];
+      }
+      if (v instanceof Date) return ["d", id, v.getTime()];
+      if (v instanceof RegExp) return ["r", id, v.source, v.flags];
+      if (v instanceof Map) { const out = []; for (const [k, x] of v) out.push([enc(k), enc(x)]); return ["m", id, out]; }
+      if (v instanceof Set) { const out = []; for (const x of v) out.push(enc(x)); return ["s", id, out]; }
+      if (v instanceof Error) {
+        const n = Object.prototype.hasOwnProperty.call(ERRORS, v.name) ? v.name : "Error";
+        return ["e", id, n, String(v.message), v.stack === undefined ? null : String(v.stack)];
+      }
+      if (v instanceof Boolean) return ["p", id, "boolean", v.valueOf()];
+      if (v instanceof Number) return ["p", id, "number", enc(v.valueOf())];
+      if (v instanceof String) return ["p", id, "string", v.valueOf()];
+      if (typeof BigInt === "function" && v instanceof Object && Object.prototype.toString.call(v) === "[object BigInt]") return ["p", id, "bigint", v.valueOf().toString()];
+      for (const C of UNCLONABLE) if (v instanceof C) throw cloneError(`a ${C.name}`);
+      // Any other object as the web clones one: its own enumerable string
+      // keys, its prototype not kept.
+      const out = [];
+      for (const k of Object.keys(v)) out.push([k, enc(v[k])]);
+      return ["o", id, out];
+    };
+    const tree = enc(value);
+    return { json: JSON.stringify(tree), views, moved };
+  };
+
+  // The value again, in this runtime, from encode's json and the copies of
+  // its buffers (fresh Uint8Arrays, each over a buffer of its own).
+  const decode = (json, views) => {
+    const tree = JSON.parse(json);
+    const objs = [];
+    const bufs = views.map((u) => u.buffer);
+    const put = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
+    const dec = (t) => {
+      if (t === null || typeof t !== "object") return t;
+      switch (t[0]) {
+        case "u": return undefined;
+        case "n": return t[1] === "NaN" ? NaN : t[1] === "Infinity" ? Infinity : t[1] === "-Infinity" ? -Infinity : -0;
+        case "b": return BigInt(t[1]);
+        case "R": return objs[t[1]];
+        case "a": {
+          const out = new Array(t[2].length);
+          objs[t[1]] = out;
+          t[2].forEach((x, i) => { if (!(Array.isArray(x) && x[0] === "h")) out[i] = dec(x); });
+          return out;
+        }
+        case "B": return (objs[t[1]] = bufs[t[2]]);
+        case "T": {
+          const C = TYPED[t[2]];
+          if (C === undefined) throw new TypeError(`no ${t[2]} here`);
+          return (objs[t[1]] = new C(bufs[t[3]], t[4], t[5]));
+        }
+        case "V": return (objs[t[1]] = new DataView(bufs[t[2]], t[3], t[4]));
+        case "d": return (objs[t[1]] = new Date(t[2]));
+        case "r": return (objs[t[1]] = new RegExp(t[2], t[3]));
+        case "m": { const m = new Map(); objs[t[1]] = m; for (const [k, x] of t[2]) m.set(dec(k), dec(x)); return m; }
+        case "s": { const st = new Set(); objs[t[1]] = st; for (const x of t[2]) st.add(dec(x)); return st; }
+        case "e": {
+          const E = ERRORS[t[2]] || Error;
+          const e = new E(t[3]);
+          objs[t[1]] = e;
+          if (t[4] !== null) put(e, "stack", t[4]);
+          return e;
+        }
+        case "p": {
+          const v = t[2] === "number" ? dec(t[3]) : t[2] === "bigint" ? BigInt(t[3]) : t[3];
+          return (objs[t[1]] = Object(v));
+        }
+        case "o": { const o = {}; objs[t[1]] = o; for (const [k, x] of t[2]) put(o, k, dec(x)); return o; }
+      }
+      throw new TypeError(`not a clone: ${t[0]}`);
+    };
+    return dec(tree);
+  };
+
+  // A small event target: on<type> first, then the listeners in the order
+  // they were added; an exception in one does not stop the others, and the
+  // first is thrown again once all have run (the host reports it).
+  const listenersOf = (map, type) => { let l = map.get(type); if (!l) { l = []; map.set(type, l); } return l; };
+  const captureOf = (o) => (typeof o === "boolean" ? o : !!(o && o.capture));
+  const addListener = (map, type, fn, options) => {
+    if (fn === null || fn === undefined) return;
+    const l = listenersOf(map, String(type)), capture = captureOf(options);
+    if (l.some((x) => x.fn === fn && x.capture === capture)) return;
+    l.push({ fn, capture, once: !!(options && typeof options === "object" && options.once) });
+  };
+  const removeListener = (map, type, fn, options) => {
+    const l = map.get(String(type));
+    if (!l) return;
+    const capture = captureOf(options);
+    const i = l.findIndex((x) => x.fn === fn && x.capture === capture);
+    if (i >= 0) l.splice(i, 1);
+  };
+  const fire = (target, handler, map, ev) => {
+    let first = null, threw = false;
+    const call = (f) => {
+      try {
+        if (typeof f === "function") f.call(target, ev);
+        else if (f && typeof f.handleEvent === "function") f.handleEvent(ev);
+      } catch (e) { if (!threw) { threw = true; first = e; } }
+    };
+    if (typeof handler === "function") call(handler);
+    const l = map.get(ev.type);
+    if (l) {
+      for (const x of l.slice()) {
+        if (x.once) { const i = l.indexOf(x); if (i >= 0) l.splice(i, 1); }
+        call(x.fn);
+      }
+    }
+    if (threw) throw first;
+  };
+  const event = (type, target, fields) => Object.assign({ type, target, currentTarget: target, isTrusted: true, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} }, fields);
+
+  if (pageRaw !== undefined) {
+    const live = new Map();          // id -> Worker
+    const own = new WeakMap();       // Worker -> { id, url, listeners, dead }
+    const stateOf = (w) => { const st = own.get(w); if (!st) throw new TypeError("not a Worker"); return st; };
+    class Worker {
+      constructor(url) {
+        if (arguments.length < 1) throw new TypeError("new Worker(url): the worker's script URL");
+        const options = arguments[1];   // not a parameter: Worker.length is the web's, 1
+        const o = options === undefined || options === null ? {} : options;
+        if (o.type !== undefined && o.type !== "classic") {
+          throw new TypeError(`new Worker: sae runs classic workers (type "${o.type}" is not one yet): bundle the worker's imports into one script`);
+        }
+        const id = pageRaw.start(String(url), o.name === undefined ? "" : String(o.name));
+        own.set(this, { id, url: String(url), listeners: new Map(), dead: false });
+        this.onmessage = null;
+        this.onmessageerror = null;
+        this.onerror = null;
+        live.set(id, this);
+      }
+      postMessage(message, transfer) {
+        const st = stateOf(this);
+        const e = encode(message, transfer);
+        if (!st.dead) pageRaw.post(st.id, e.json, e.views);
+        for (const b of e.moved) b.transfer();
+      }
+      terminate() {
+        const st = stateOf(this);
+        if (st.dead) return;
+        st.dead = true;
+        live.delete(st.id);
+        pageRaw.terminate(st.id);
+      }
+      addEventListener(type, fn, options) { addListener(stateOf(this).listeners, type, fn, options); }
+      removeEventListener(type, fn, options) { removeListener(stateOf(this).listeners, type, fn, options); }
+    }
+    pageRaw.listen((id, kind, json, views) => {
+      const w = live.get(id);
+      if (w === undefined) return;
+      const st = own.get(w);
+      if (kind === 3) { st.dead = true; live.delete(id); return; }
+      if (kind === 2) {
+        // The message's first line (the full text, stack and all, sae has
+        // printed).
+        fire(w, w.onerror, st.listeners, event("error", w, { message: json.split("\n")[0], filename: st.url, lineno: 0, colno: 0, error: undefined }));
+        return;
+      }
+      let data;
+      try { data = decode(json, views); } catch (e) {
+        fire(w, w.onmessageerror, st.listeners, event("messageerror", w, { data: undefined }));
+        return;
+      }
+      fire(w, w.onmessage, st.listeners, event("message", w, { data, ports: [], origin: "" }));
+    });
+    UNCLONABLE.push(Worker);
+    globalThis.Worker = Worker;
+  }
+
+  if (selfRaw !== undefined) {
+    const g = globalThis, listeners = new Map();
+    g.self = g;
+    Object.defineProperty(g, "name", { value: selfRaw.name(), writable: false, enumerable: true, configurable: true });
+    g.onmessage = null;
+    g.onmessageerror = null;
+    g.postMessage = function postMessage(message, transfer) {
+      const e = encode(message, transfer);
+      selfRaw.post(e.json, e.views);
+      for (const b of e.moved) b.transfer();
+    };
+    g.close = function close() { selfRaw.close(); };
+    g.addEventListener = function addEventListener(type, fn, options) { addListener(listeners, type, fn, options); };
+    g.removeEventListener = function removeEventListener(type, fn, options) { removeListener(listeners, type, fn, options); };
+    selfRaw.listen((kind, json, views) => {
+      let data;
+      try { data = decode(json, views); } catch (e) {
+        fire(g, g.onmessageerror, listeners, event("messageerror", g, { data: undefined }));
+        return;
+      }
+      fire(g, g.onmessage, listeners, event("message", g, { data, ports: [], origin: "" }));
+    });
+  }
+})();
