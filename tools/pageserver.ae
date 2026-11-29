@@ -4,7 +4,12 @@
 // unknown path serves the 404 page with status 404. GET /old-home answers
 // 302 to /, to exercise redirect following.
 //
-//   ae run tools/pageserver.ae -- <site-dir> [port]     (default port 8090)
+//   ae run tools/pageserver.ae -- <site-dir> [port] [host]
+//
+// Port 8090 and host 127.0.0.1 by default: loopback only, as a development
+// server should be; name another host (0.0.0.0 for every interface) to be
+// reached from elsewhere. A port it cannot listen on (another server has it)
+// is said, with why, and it exits 1 before serving anything.
 
 import std.http
 import std.http.middleware
@@ -337,6 +342,8 @@ main() {
     }
     site.port = port
     site.hits = ""
+    host = "127.0.0.1"
+    if os.args_count() > 3 { host = string.concat(os.args_get(3), "") }
 
     server = http.server_create(port)
     if server == 0 {
@@ -385,6 +392,15 @@ main() {
         middleware.use_error_pages(server, ep)
     }
 
-    println("pageserver: serving ${site.dir} on http://127.0.0.1:${port}/")
-    http.server_start(server)
+    berr = http.server_bind(server, host, port)
+    if berr != "" {
+        println("pageserver: cannot listen on ${host}:${port}: ${berr}")
+        exit(1)
+    }
+    println("pageserver: serving ${site.dir} on http://${host}:${port}/")
+    serr = http.server_start(server)
+    if serr != "" {
+        println("pageserver: ${serr}")
+        exit(1)
+    }
 }

@@ -176,6 +176,7 @@ spec_page_grants||aerun spec_page_grants
 spec_origin_rules||aerun spec_origin_rules
 spec_sqlite_service||aerun spec_sqlite_service
 check_page_veto||check check_page_veto
+check_pageserver||check check_pageserver
 check_layers||check check_layers
 check_android_sources||check check_android_sources
 check_storage_scope||check check_storage_scope

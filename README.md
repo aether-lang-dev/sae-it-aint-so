@@ -846,6 +846,11 @@ target/pageserver site 8090 &
 target/build/bin/sae http://127.0.0.1:8090/
 ```
 
+It listens on 127.0.0.1 only; a third argument names another host
+(`target/pageserver site 8090 0.0.0.0` for every interface). One that cannot
+take its port (another server has it) says so and exits 1
+(`tests/check_pageserver.sh`).
+
 `./build.sh` uses the Aether tree at `$SAE_AETHER_HOME` (default `../aether`)
 and the aeb in `target/toolchain/bin` if present. The engine is that tree's
 `contrib/quickjs` (merged in aether#2418, after the 0.774.0 release), whose
