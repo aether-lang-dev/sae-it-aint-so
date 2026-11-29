@@ -6335,7 +6335,7 @@ sqlite_start_(b: *Browser, manifest: ptr) -> string {
     decl = json.json_object_get_raw(caps, "sqlite")
     if decl == null { return "" }
     if json.json_type(decl) != 5 { return "app.json capabilities.sqlite must be an object: { \"<name>\": { \"migrations\": [...] } }" }
-    dir = "${storage_dir_(b, "app:/")}/.sqlite"
+    dir = "${storage_dir_(b, "app:/", "")}/.sqlite"
     n = json.json_object_size_raw(decl)
     i = 0
     while i < n {
@@ -10622,7 +10622,7 @@ app_storage_key_(dir: string, exe: string, bundled: int) -> string {
 // another shares storage, and pages in another folder do not.
 // $SAE_STORAGE_DIR, else ~/.sae/storage, or .sae/storage in the working
 // directory where there is no $HOME (an Android app: its own files folder).
-storage_dir_(b: *Browser, url: string) -> string {
+storage_dir_(b: *Browser, url: string, partition: string) -> string {
     root = slashes_(env_("SAE_STORAGE_DIR"))
     home = home_dir_()
     if home == "" { home = "." }
@@ -10636,7 +10636,20 @@ storage_dir_(b: *Browser, url: string) -> string {
         cd = canonical_dir_(d)
         scope = "file-${base_name_(cd)}-${hash_hex_(cd)}"
     }
-    // A folder name: anything but letters, digits, '.', '-' becomes '_'.
+    out = folder_name_(scope)
+    // A partition of the origin ("/notes/", from a "partition" line; "/" is
+    // the origin itself): a folder of its own beside the origin's, after the
+    // origin's name, "__" (which no origin's own name has: a host has no
+    // '_', a port follows one) and the partition's last directory, hashed
+    // over its whole path (sanitising alone would make /a_b/ and /a/b/ one).
+    if is_http_(url) == 1 && partition != "" && partition != "/" {
+        out = "${out}__${folder_name_(base_name_(partition))}-${hash_hex_(partition)}"
+    }
+    return "${root}/${out}"
+}
+
+// A folder name: anything but letters, digits, '.', '-' becomes '_'.
+folder_name_(scope: string) -> string {
     out = ""
     i = 0
     while i < string.length(scope) {
@@ -10649,7 +10662,54 @@ storage_dir_(b: *Browser, url: string) -> string {
         if keep == 1 { out = string.concat(out, string.from_char(c)) } else { out = string.concat(out, "_") }
         i = i + 1
     }
-    return "${root}/${out}"
+    return out
+}
+
+// A page's partition, from its "partition" line (claim: ".", "..",
+// "../..", ..., "/", as the lowerer let through; "" without one), resolved
+// against its URL: the directory of its origin its state is kept to
+// ("/notes/"; "/" is the whole origin), and why the claim cannot be had.
+// Only a web page's: an app's storage is the app's own, and a page loaded
+// from a file has its folder as its origin already, so for them "." and "/"
+// change nothing (partition "", logged) and ".." climbs above that origin.
+// Pages share a partition by the path it resolves to, not by how it is
+// written. docs/app-capabilities.md, "Partitions".
+partition_of_(b: *Browser, url: string, claim: string) -> (string, string) {
+    if claim == "" { return "", "" }
+    ups = 0
+    if claim != "." && claim != "/" { ups = (string.length(claim) + 1) / 3 }
+    if is_http_(url) == 0 {
+        if ups == 0 { return "", "" }
+        if is_app_(url) == 1 { return "", "" }
+        return "", "${url} claims \"partition ${claim}\", which climbs above this page's folder: a page loaded from a file has its folder as its origin"
+    }
+    if claim == "/" { return "/", "" }
+    oe = origin_end_(url)
+    rest = string.string_substring(url, oe, string.length(url))
+    q = string.index_of(rest, "?")
+    h = string.index_of(rest, "#")
+    cut = string.length(rest)
+    if q >= 0 && q < cut { cut = q }
+    if h >= 0 && h < cut { cut = h }
+    path, _climbed = norm_path_(string.string_substring(rest, 0, cut))
+    if string.string_starts_with(path, "/") == 0 { path = string.concat("/", path) }
+    dir = dir_of_(path)
+    if dir == "" { dir = "/" }
+    k = 0
+    while k < ups {
+        if dir == "/" {
+            return "", "${url} claims \"partition ${claim}\", which climbs above its origin's root (its directory is ${dir_of_(path)})"
+        }
+        dir = dir_of_(string.string_substring(dir, 0, string.length(dir) - 1))
+        k = k + 1
+    }
+    return dir, ""
+}
+
+// Why a claim that resolved to no partition changes nothing for this page.
+partition_none_why_(url: string) -> string {
+    if is_app_(url) == 1 { return "an app's storage is the app's own already" }
+    return "a page loaded from a file has its folder's storage already"
 }
 
 storage_read_(dir: string, key: string) -> (string, int) {
@@ -13835,7 +13895,7 @@ api_register_(p: *Page) {
     ae_register_(p)
 }
 
-page_new_(b: *Browser, url: string, absent: string, http_scopes: string, seeks: string, optional: string, imports: string, wrapped: int) -> *Page {
+page_new_(b: *Browser, url: string, absent: string, http_scopes: string, seeks: string, optional: string, imports: string, wrapped: int, partition: string) -> *Page {
     p = heap.new(Page)
     p.browser = b
     p.url = own_(url)
@@ -13886,7 +13946,7 @@ page_new_(b: *Browser, url: string, absent: string, http_scopes: string, seeks: 
     p.ae = null
     p.entry_depth = 0
     esc_coarse_decide_(b)
-    p.storage_dir = own_(storage_dir_(b, url))
+    p.storage_dir = own_(storage_dir_(b, url, partition))
     _sd = fs.mkdir_p(p.storage_dir)
     p.grants = pagegrants.new_page(url, p.storage_dir)
     // An app page: also the documents picked so far (a page loaded after the
@@ -14393,6 +14453,7 @@ load_(b: *Browser, url: string) {
     seeks = own_(lw.seeks)
     optional = own_(lw.optional)
     page_scopes = own_(lw.scopes)
+    claim = own_(lw.partition)
     imports = own_(lw.imports)
     wrapped = lw.wrapped
     lower.lowered_free(lw)
@@ -14443,7 +14504,26 @@ load_(b: *Browser, url: string) {
         return
     }
 
-    p = page_new_(b, final_url, absent, scopes, seeks, optional, imports, wrapped)
+    // Its partition (a "partition" line), resolved against its URL: refused
+    // here too if it climbs past its origin's root, before any of it runs.
+    partition, pwhy = partition_of_(b, final_url, claim)
+    if pwhy != "" {
+        ui.text(mem.long_to_ptr(b.content), "This page cannot run here:")
+        ui.text(mem.long_to_ptr(b.content), pwhy)
+        set_status_(b, "${status} ${final_url}")
+        say_("sae: ${pwhy}")
+        b.last_ok = 0
+        return
+    }
+    if claim != "" {
+        if partition == "" {
+            say_("sae: ${final_url}: partition \"${claim}\" changes nothing here: ${partition_none_why_(final_url)}")
+        } else {
+            say_("sae: ${final_url}: partition ${partition} (from \"${claim}\")")
+        }
+    }
+
+    p = page_new_(b, final_url, absent, scopes, seeks, optional, imports, wrapped, partition)
     b.page = p
     // ===== wave1/imports: the page's static imports, fetched, lowered and
     // run before the page (README "Modules"); refused with the reason.

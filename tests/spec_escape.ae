@@ -128,6 +128,12 @@ main() {
         spec.it("read another origin's storage by key") callback {
             attempt("other_storage", "")
         }
+        spec.it("read another partition's storage") callback {
+            b.navigate(b.test_url("/part/other_partition"))
+            l = wait_for_report("other_partition")
+            spec.assert_true(string.starts_with(l, "other_partition: refused: "), "other_partition is refused: ${l}")
+            spec.assert_eq(console_count("other_partition: refused: "), 1, "other_partition: the page said so once")
+        }
         spec.it("hold a widget handle across a navigation") callback {
             attempt("handle_across", "")
         }

@@ -1,0 +1,51 @@
+// spec_partition.ae — a page's "partition" line: its storage kept to a
+// directory of its origin (site/partition/): /partition/notes/ (notes.ts's
+// ".", and sub/settings.ts's "..", which resolves to the same directory)
+// shares one store the rest of the origin does not see; game/game.ts (no
+// line) and game/root.ts ("/") share the origin's. Each resolved partition
+// is logged at load; a ".." above the origin's root (partition_climb.ts) is
+// refused before the page runs. Run with a fresh SAE_STORAGE_DIR:
+//   SAE_STORAGE_DIR=target/spec-partition-storage tests/run_spec.sh spec_partition
+import std.spec
+import saedriver as b
+import uidriver
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "partition: a page's state kept to a directory of its origin") {
+        spec.it("a partition's storage is its own, shared by the pages that resolve to it") callback {
+            b.navigate(b.test_url("/partition/notes/notes.ts"))
+            b.assert_text("notes sees: (none)", "fresh")
+            spec.assert_true(b.wait_for_console("sae: ${b.test_url("/partition/notes/notes.ts")}: partition /partition/notes/ (from \".\")"),
+                "the resolved partition logged")
+            b.click("Keep notes")
+            b.assert_text("kept notes", "stored in /partition/notes/")
+
+            b.navigate(b.test_url("/partition/notes/sub/settings.ts"))
+            b.assert_text("settings sees: notes", "\"..\" from sub/ is /partition/notes/: the same store")
+            spec.assert_true(b.wait_for_console("sae: ${b.test_url("/partition/notes/sub/settings.ts")}: partition /partition/notes/ (from \"..\")"),
+                "the same partition, written another way")
+
+            b.navigate(b.test_url("/partition/game/game.ts"))
+            b.assert_text("game sees: (none)", "the origin's storage does not see the partition's")
+            b.click("Keep game")
+            b.assert_text("kept game", "stored origin-wide")
+
+            b.navigate(b.test_url("/partition/game/root.ts"))
+            b.assert_text("root sees: game", "\"/\" is the origin's storage, as no line is")
+            spec.assert_true(b.wait_for_console("sae: ${b.test_url("/partition/game/root.ts")}: partition / (from \"/\")"), "logged")
+
+            b.navigate(b.test_url("/partition/notes/notes.ts"))
+            b.assert_text("notes sees: notes", "the partition kept its own, not the origin's")
+        }
+        spec.it("a \"..\" above the origin's root is refused before the page runs") callback {
+            b.navigate(b.test_url("/partition_climb.ts"))
+            b.assert_text("This page cannot run here:", "refused")
+            b.assert_text("${b.test_url("/partition_climb.ts")} claims \"partition ..\", which climbs above its origin's root (its directory is /)", "with the reason")
+            b.assert_no_text("climb ran", "none of it ran")
+            spec.assert_true(b.wait_for_console("sae: ${b.test_url("/partition_climb.ts")} claims \"partition ..\", which climbs above its origin's root"), "and logged")
+        }
+    }
+    return spec.run_summary(fw)
+}

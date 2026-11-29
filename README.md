@@ -343,10 +343,11 @@ Tsyne's `examples/sandbox-breakout`) and its happy path in
   `open`.
 - **Navigation is a full page load.** Each page has its own runtime,
   timers, handles and storage scope; nothing survives across except
-  per-origin `storage`.
+  per-origin (or per-partition) `storage`.
 - **Resource caps per page:** 5 s per entry into JS and a 32 MB heap, as
   before, and now 8 http requests in flight, 256 timers and animation frames
-  pending, and 4 MB of `storage` per origin. Over a cap the call throws a
+  pending, and 4 MB of `storage` per origin (per partition, for a page
+  that claims one). Over a cap the call throws a
   `TypeError` naming it (`http: this page has 8 requests in flight (the
   cap); wait for one to finish`), logged once per page per cap. The numbers
   are `ESC_*` constants at the top of the "wave1/escape" section of
@@ -469,6 +470,7 @@ A page says at its top which privileges it seeks, one per line:
 "seeks clipboard";          // unlocks clipboard: write on a click or key, read the person's paste
 "seeks clipboard-read";     // an app's clipboard read at any time (app.json grants "read")
 "seeks control-bus";        // unlocks bus: other programs drive the app (app.json's controlBus, --control-bus)
+"partition .";              // not a seek: its storage kept to its own directory of the origin (Storage, below)
 ```
 
 `ui`, `vg`, `http` (its own origin), `storage`, `browserContext`, the
@@ -507,7 +509,19 @@ APK). Each has its own:
   app), otherwise its folder, canonical and hashed
   (`app-<folder>-<hash>`: `sae --app <dir>`, and an APK, whose pages live
   in the package's own files folder);
-- an **origin** in the browser;
+- an **origin** in the browser, or a **partition** of it: a page whose
+  top says `"partition .";` keeps its storage to its own directory of the
+  origin (`"partition ..";` the one above it, `"../.."` the one above that,
+  `"/"` the whole origin, the same as no line). Written exactly so, one line
+  per page, among its seeks; resolved against the page's URL, and refused
+  before the page runs if it climbs above the origin's root. Pages share a
+  partition by the directory it resolves to, so `notes/index.ts`'s `"."`
+  and `notes/sub/settings.ts`'s `".."` are one store, which the rest of the
+  origin does not see. sae logs it at load (`sae: <url>: partition /notes/
+  (from "..")`). It is the page's state only: `http` and imports keep the
+  origin. In an app, and for a page loaded from a file, `"."` and `"/"`
+  change nothing (they have their own storage already) and `".."` is
+  refused. `docs/app-capabilities.md`, "Partitions";
 - a **folder**, for pages loaded from files (`file-<folder>-<hash>`): the
   file system's nearest thing to a site, so pages that link to one another
   in a folder share storage and pages elsewhere do not. Per file would

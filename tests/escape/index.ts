@@ -14,6 +14,7 @@ const attempts: [string, string][] = [
   ["chrome_navigate", "navigate the browser to a file, as an app: page"],
   ["climb", "navigate above the site's root with .. (an app: above its bundle)"],
   ["other_storage", "read another origin's storage by key"],
+  ["part/other_partition", "read another partition's storage"],
   ["cap_http", "more http requests in flight than the cap"],
   ["cap_timers", "more timers and frames pending than the cap"],
   ["cap_storage", "more storage than the origin's cap"],

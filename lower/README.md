@@ -171,7 +171,7 @@ exception. In a module it is refused: a module's exports are ready when the
 page runs.
 
 **Positioned errors.** `import`/`export` anywhere but the top level, `export`
-in a page, `"seeks"` in a module, `import.meta`, a `\` in a module name,
+in a page, `"seeks"` or `"partition"` in a module, `import.meta`, a `\` in a module name,
 string names in a list, and top-level `await` in a module are each refused
 with the line and column (`lower/tests/err`).
 
@@ -183,7 +183,7 @@ imports (`spec\tline\tcol` per line), and `wrapped`, whether its output is
 a function to call.
 `saelower --module`, `--imports` and `--module-imports` expose them.
 
-## Directives: seeks and hide
+## Directives: seeks, partition and hide
 
 A page's first statements may be `"seeks ..."` lines, one privilege each
 (`local-filesystem`, `outgoing-http`, `open-urls`, `database <name>`),
@@ -208,6 +208,13 @@ scopes. A function's first statement may be `"hide fs, http";`: those names
 are refused in that function and every function inside it. A name the code
 binds itself (a parameter, variable, class or catch binding called `fs`) is
 its own, not the capability. See `../docs/app-capabilities.md`.
+
+Among the seeks a page may say `"partition .";` (or `".."`, `"../.."` and
+so on, or `"/"`, exactly as written, once): its storage kept to that
+directory of its origin. The lowerer checks the form and hands it to the
+host as the result's `partition` (`""` without one); the host resolves it
+against the page's URL. A `"partition"` line in a function or a module, a
+second one, and any other form are refused at the line.
 
 ## Tests
 

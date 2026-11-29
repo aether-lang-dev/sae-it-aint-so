@@ -140,6 +140,7 @@ struct Lx {
     sought: string   // the privileges it requires, as ",local-filesystem,outgoing-http,"
     optional: string // the privileges it uses if granted (", reduced functionality without")
     scopes: string   // scoped seeks, one per line: "privilege\tVERBS\tpattern\n"
+    partition: string // its "partition" line's path (".", "..", "../..", "/"), or ""
     hides: ptr       // std.strarr: "hide" names in force, stacked by function
     hide_base: ptr   // per function: hides length at its start
     // modules (README, "Modules")
@@ -1087,10 +1088,61 @@ http_scope_error_(verbs: string, pattern: string) -> string {
     return ""
 }
 
+// A "partition" line: the page's state (storage) kept to a directory of its
+// origin, named relative to the page: "." its own, ".." the one above, and
+// so on, or "/" the whole origin (the same as no line). Written exactly so,
+// one line per page, among its seeks; the kernel resolves it against the
+// page's URL (docs/app-capabilities.md, "Partitions").
+//
+//     "partition .";
+//     "partition ../..";
+is_partition_(d: string) -> int {
+    if d == "partition" { return 1 }
+    if string.starts_with(d, "partition ") == 1 { return 1 }
+    return 0
+}
+
+// 1 if p is ".", "/", or ".." steps joined by "/" ("..", "../..", ...).
+partition_ok_(p: string) -> int {
+    if p == "." || p == "/" { return 1 }
+    n = string.length(p)
+    if n < 2 { return 0 }
+    i = 0
+    while i < n {
+        if string.substring(p, i, i + 2) != ".." { return 0 }
+        i = i + 2
+        if i == n { return 1 }
+        if string.char_at(p, i) != 47 { return 0 }
+        i = i + 1
+        if i == n { return 0 }
+    }
+    return 0
+}
+
+page_partition_(x: *Lx, j: int, d: string) {
+    rest = ""
+    if string.length(d) > 10 { rest = string.substring(d, 10, string.length(d)) }
+    if partition_ok_(rest) == 0 {
+        fail_at_(x, tk_start_(x, j), "\"${d}\": a partition is \".\", \"..\", \"../..\" (and so on) or \"/\", exactly as written")
+        return
+    }
+    if x.partition != "" {
+        fail_at_(x, tk_start_(x, j), "a page claims one partition; it already said \"partition ${x.partition}\"")
+        return
+    }
+    x.partition = rest
+}
+
 page_seeks_(x: *Lx) {
     j = x.pos
     while tk_kind_(x, j) == T_STR && x.err == "" {
         d = str_inner_(x, j)
+        if is_partition_(d) == 1 {
+            page_partition_(x, j, d)
+            j = j + 1
+            if tk_is_(x, j, ";") == 1 { j = j + 1 }
+            continue
+        }
         if string.starts_with(d, "seeks ") == 0 { return }
         rest = string.trim(string.substring(d, 6, string.length(d)))
         optional = 0
@@ -1184,6 +1236,12 @@ directive_(x: *Lx, i: int, page_top: int) {
         }
         return
     }
+    if is_partition_(d) == 1 {
+        if page_top == 0 {
+            fail_at_(x, tk_start_(x, i), "\"partition\" belongs at the top of a page, among its seeks")
+        }
+        return
+    }
     if string.starts_with(d, "hide ") == 1 {
         ns = names_of_(string.substring(d, 5, string.length(d)))
         parts = string.split(ns, ",")
@@ -1222,6 +1280,10 @@ parse_program_(x: *Lx) {
     if x.is_module == 1 {
         if tk_kind_(x, x.pos) == T_STR && string.starts_with(str_inner_(x, x.pos), "seeks ") == 1 {
             fail_at_(x, tk_start_(x, x.pos), "a module cannot seek; the page that imports it does, and the module may then name what it sought")
+            return
+        }
+        if tk_kind_(x, x.pos) == T_STR && is_partition_(str_inner_(x, x.pos)) == 1 {
+            fail_at_(x, tk_start_(x, x.pos), "a module cannot claim a partition; the page that imports it does, and the module shares it")
             return
         }
     } else {
@@ -2819,6 +2881,7 @@ lx_new_(src: string) -> *Lx {
     x.sought = ","
     x.optional = ","
     x.scopes = ""
+    x.partition = ""
     x.hides = strarr.new()
     x.hide_base = iv_new_()
     x.is_module = 0
@@ -2855,7 +2918,8 @@ lx_free_(x: *Lx) {
 // JavaScript and the error ("" on success, or "name:line:col: message"),
 // and, on success, what the unit seeks: the privileges it requires, as
 // ",local-filesystem,"; those it can do without; its scoped seeks, one per
-// line as "privilege\tVERBS\tpattern"; what it imports ("spec\tline\tcol"
+// line as "privilege\tVERBS\tpattern"; its "partition" path ("" without
+// one); what it imports ("spec\tline\tcol"
 // per line); and whether its output is a function expression to call with
 // the loader object.
 struct Lowered {
@@ -2864,6 +2928,7 @@ struct Lowered {
     seeks: string
     optional: string
     scopes: string
+    partition: string
     imports: string
     wrapped: int
 }
@@ -2919,6 +2984,7 @@ lower_unit_ts_(src: string, name: string, is_module: int, seeks: string, ts_only
     l.seeks = ""
     l.optional = ""
     l.scopes = ""
+    l.partition = ""
     l.imports = ""
     l.wrapped = 0
     if x.err == "" {
@@ -2926,6 +2992,7 @@ lower_unit_ts_(src: string, name: string, is_module: int, seeks: string, ts_only
         l.seeks = string.copy(x.sought)
         l.optional = string.copy(x.optional)
         l.scopes = string.copy(x.scopes)
+        l.partition = string.copy(x.partition)
         l.imports = string.copy(x.imports)
         l.wrapped = x.wrapped
     }

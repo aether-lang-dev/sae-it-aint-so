@@ -259,6 +259,47 @@ and every function nested in it, as `hide` does in Aether.
 A person reading a page's first lines sees what it reaches for, and how
 far; a person reading `app.json` sees what the app may have.
 
+## Partitions
+
+Several pages can share an origin without being one site: `ada.github.io/notes/`
+and `ada.github.io/game/` are one origin, and `storage` is kept per origin.
+A page's top can keep its own state to a directory of that origin instead:
+
+```ts
+"partition .";      // its own directory
+"partition ..";     // the one above it ("../.." the one above that, and so on)
+"partition /";      // the whole origin: the same as no line, said
+```
+
+- **Written exactly so,** among the seeks, once per page; a trailing `/`,
+  `./`, an absolute path or a sibling (`../game`) is refused at the line
+  (`"partition ../game": a partition is ".", "..", "../.." (and so on) or
+  "/", exactly as written`). Relative, so a page says the same thing
+  wherever it is served from (`ada.github.io/notes/`, `127.0.0.1:8090/`,
+  `notes.example.com/`): it can only name a directory that contains it.
+- **Resolved against the page's URL**, before any of it runs; a `..` above
+  the origin's root is refused then, with the reason. sae logs what it
+  resolved to: `sae: https://ada.github.io/notes/sub/settings.ts: partition
+  /notes/ (from "..")`.
+- **Shared by what it resolves to.** `notes/index.ts`'s `"."` and
+  `notes/sub/settings.ts`'s `".."` are both `/notes/`: one store. A page
+  under `/notes/` that says nothing has the origin's, as `/game/` does,
+  and neither sees `/notes/`'s.
+- **State only.** It keys what sae keeps per origin for a page: `storage`
+  (its folder, its 4 MB cap, and the page's sandbox grant over that
+  folder). `http` and imports keep the origin: a page reaches its own
+  origin, parent directories included, as before. Static files on a public
+  host are public anyway, and sae keeps no cookies, so fetching across
+  directories gives a page nothing `curl` would not; a shared store is what
+  sharing an origin actually exposes.
+- **In an app and for a page loaded from a file** `"."` and `"/"` change
+  nothing (an app's storage is the app's own; a file page's folder is its
+  origin and has its folder's storage) and are logged as such; `".."` is
+  refused for a file page, which would climb above that origin, and changes
+  nothing in an app.
+
+`tests/spec_partition.ae` and the escape corpus's `other_partition` hold it.
+
 ## Why scopes, not reasons
 
 A page could say *why* it wants something ("to save your settings"), but

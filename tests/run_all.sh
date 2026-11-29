@@ -111,6 +111,7 @@ spec_webrules[fine]|SAE_COARSE_CLOCKS=0|spec spec_webrules
 spec_webrules[app]|SAE_TEST_APP=tests/apps/clocks|spec spec_webrules
 spec_escape|SAE_SANDBOX_PROBE=$T/sandbox-canary|spec spec_escape tests/escape
 spec_storage_scope||spec spec_storage_scope
+spec_partition|SAE_STORAGE_DIR=$T/spec-partition-storage|spec spec_partition
 spec_imports||spec spec_imports
 spec_raster||spec spec_raster
 spec_reactive||spec spec_reactive
