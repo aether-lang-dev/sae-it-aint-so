@@ -886,7 +886,10 @@ the GPU helper decodes, each draw's world matrix, material, map and shadow
 flags, the meshes new or changed since with their vertex colours if they
 have them, or as lines; aether-lang-dev/ae3d#1110, version 2 was #1109,
 version 1 #1102);
-no shader text, path or GPU handle comes from the page (`docs/gpu-pages.md`).
+no shader text, path or GPU handle comes from the page (`docs/gpu-pages.md`):
+a draw names one of ae3d's own materials, the fifth its hand-made copy of
+the one ShaderMaterial it draws, three.js's webgl_lights_hemisphere sky
+(aether-lang-dev/ae3d#1111).
 three.js's `AeRenderer` (aether-lang-dev/three.js, branch `sae-port`) writes
 it, so a three.js page runs as it is. The host checks the whole batch and
 holds it to the page's budgets (256 meshes and a million vertices over its

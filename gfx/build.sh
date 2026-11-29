@@ -19,8 +19,9 @@ if [ ! -f "$AE3D_DIR/src/ae3d/batch/module.ae" ]; then
     echo "gfx/build.sh: $AE3D_DIR has no ae3d.batch (aether-lang-dev/ae3d#1102); set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
-if ! grep -q '^const VERSION = 3$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const HEADER_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
-    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 3 with a 48-word header, which sae checks pages' batches against (aether-lang-dev/ae3d#1110); set AE3D_DIR to an ae3d checkout with it" >&2
+if ! grep -q '^const VERSION = 3$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const HEADER_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
+   ! grep -q '^const MATERIAL_SKY = 5 ' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
+    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 3 with a 48-word header and material 5 (the sky), which sae checks pages' batches against (aether-lang-dev/ae3d#1110, material 5 from #1111); set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
 if [ ! -f "$AE3D_DIR/deps/aephysics/aether.toml" ]; then

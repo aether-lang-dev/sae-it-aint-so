@@ -7443,7 +7443,9 @@ const GFX_HEMISPHERE_MAX = 1
 const GFX_SLOTS_MAX = 2
 const GFX_SHADOW_SIDE_MAX = 4096   // a shadow map's width and height
 const GFX_DRAW_WORDS = 35
-const GFX_MATERIALS = 4            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial
+const GFX_MATERIALS = 5            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
+                                   //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial)
+const GFX_SKY = 5
 const GFX_BASIC = 3
 const GFX_NORMAL = 1
 const GFX_TEXTURES_MAX = 64        // a scene's live textures
@@ -7804,12 +7806,12 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
             return "gfx.submit: draw ${k} draws mesh ${id}'s lines with material ${material} or casting a shadow; lines are basic and cast none"
         }
         if (flags & (GFX_MESH_COLOURS as long)) != 0 {
-            if material == (GFX_NORMAL as long) { return "gfx.submit: draw ${k} asks for its mesh's colours, which its material does not take" }
+            if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "gfx.submit: draw ${k} asks for its mesh's colours, which its material does not take" }
             if !coloured { return "gfx.submit: draw ${k} asks for mesh ${id}'s colours, which it has none of" }
         }
         map = gfx_w_(b, d + 28)
         if map != 0 {
-            if material == (GFX_NORMAL as long) { return "gfx.submit: draw ${k} has a map, which its material does not take" }
+            if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "gfx.submit: draw ${k} has a map, which its material does not take" }
             if coloured { return "gfx.submit: draw ${k} asks mesh ${id} for a map's uv, which its colours take" }
             mapped = false
             j = tsent_at

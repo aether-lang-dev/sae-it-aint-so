@@ -106,11 +106,17 @@ refused("a hemisphere light casting a shadow", () => {
   gfx.submit(scene, b);
 });
 refused("lines drawn by the Lambert material", () => gfx.submit(scene, batch(3, true, 1, { id: 4, lines: true, material: 4 })));
+refused("the sky asking for its mesh's colours", () => {
+  const b = batch(3, true, 1, { lit: true, material: 5 });
+  gfx.submit(scene, b);
+});
+refused("a material past the sky", () => gfx.submit(scene, batch(3, true, 1, { material: 6 })));
 // A texture (the helper decodes it; these bytes are a 1 by 1 GIF), and
 // the refusals a map earns.
 const gif = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 255, 255, 255, 0, 0, 0, 44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 68, 1, 0, 59]);
 refused("a map of a texture it has not", () => gfx.submit(scene, batch(3, false, 1, { map: 5 })));
 refused("a map on a coloured mesh", () => gfx.submit(scene, batch(3, true, 1, { lit: true, texture: gif, map: 5 })));
+refused("the sky with a map", () => gfx.submit(scene, batch(3, true, 1, { texture: gif, map: 5, material: 5 })));
 print(`gfx after the refusals ${line(gfx.stats(scene))}`);
 const textured = gfx.scene(64, 64);
 gfx.submit(textured, batch(1, true, 1, { texture: gif, map: 5 }));
@@ -118,6 +124,10 @@ print(`gfx textured ${line(gfx.stats(textured))}`);
 gfx.submit(textured, batch(2, false, 1, { map: 5 }));
 print(`gfx textured, the texture kept ${line(gfx.stats(textured))}`);
 gfx.free(textured);
+const skyScene = gfx.scene(64, 64);
+gfx.submit(skyScene, batch(1, true, 1, { material: 5 }));
+print(`gfx sky ${line(gfx.stats(skyScene))}`);
+gfx.free(skyScene);
 const lit = gfx.scene(64, 64);
 gfx.submit(lit, batch(1, true, 1, { lit: true }));
 print(`gfx lit ${line(gfx.stats(lit))}`);

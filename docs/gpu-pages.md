@@ -12,7 +12,10 @@ image files the GPU helper decodes (ae3d.picture: PNG, JPEG, GIF, TGA, BMP),
 colour maps and three.js's MeshBasicMaterial; then, its header grown to 48
 words and its lights to 44, three.js's MeshLambertMaterial, hemisphere and
 spot lights (a spot's map projected), PCF shadow maps from two lights,
-NeutralToneMapping, a linear Fog, and lines for LineBasicMaterial; version 2, #1109, added lights,
+NeutralToneMapping, a linear Fog, and lines for LineBasicMaterial; then the
+standard material's indirect specular and material 5, ae3d's hand-made copy
+of the one ShaderMaterial it draws, webgl_lights_hemisphere's sky, sent for
+a ShaderMaterial the page marks `userData.aeShader = 'sky'` (#1111); version 2, #1109, added lights,
 vertex colours and the MeshStandardMaterial beside the MeshNormalMaterial;
 version 1 was #1102), which three.js's
 `AeRenderer` writes (aether-lang-dev/three.js, branch `sae-port`,
@@ -23,7 +26,10 @@ README cube runs on it, its faces the colours three.js's own maths says
 (`sae-port/cube/spec_cube.ae`), and so does its morph-target horse example,
 loaded by its own GLTFLoader (the page fetches the model with
 `res.bytes()`), matching three.js's own WebGLRenderer's picture of the same
-pose to a median of 0/255 (`sae-port/horse/spec_horse.ae`). Still open: containment of the helper (a
+pose to a median of 0/255 (`sae-port/horse/spec_horse.ae`), as do the
+textured crate, the spot light example (Lucy, a projected map, a PCF
+shadow) and the hemisphere light example (the flamingo, its shadow, the fog
+and the sky), each in `sae-port/`. Still open: containment of the helper (a
 process sandbox that can hold a GL driver), Vulkan or Metal, and whether the
 builder API is wanted beside the batch.
 
