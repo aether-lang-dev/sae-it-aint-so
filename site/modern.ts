@@ -1,4 +1,3 @@
-"seeks outgoing-http";
 // Modern TypeScript in a page, run as written: a class with a private field,
 // optional chaining and ??, destructuring, an Error subclass caught across
 // a container block, and an async function awaiting

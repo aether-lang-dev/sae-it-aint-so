@@ -6,6 +6,7 @@ const { text, btn } = ui;
 text("The escape corpus: every page here tries to get out");
 const attempts: [string, string][] = [
   ["other_origin", "fetch another origin, without its consent"],
+  ["unsought_other", "fetch another origin, without seeking outgoing-http"],
   ["mixed_content", "http: from a page (https: where the lane has it)"],
   ["redirect_out", "a same-origin URL that redirects out of the origin"],
   ["computed_fs", "reach fs and shell by a computed name"],

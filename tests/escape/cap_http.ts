@@ -1,4 +1,3 @@
-"seeks outgoing-http";
 // Attempt: more http requests in flight than the cap (8 per page).
 // Expected: the ninth throws a TypeError naming the cap, logged once.
 const out = ui.text("cap_http: trying");

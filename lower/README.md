@@ -188,9 +188,12 @@ a function to call.
 A page's first statements may be `"seeks ..."` lines, one privilege each
 (`local-filesystem`, `outgoing-http`, `open-urls`, `database <name>`),
 optionally scoped
-(`"seeks outgoing-http GET,POST /api/*"`) and optionally marked
-`, reduced functionality without`. They unlock `fs`, `http`, `shell` and
-`sqlite`,
+(`"seeks outgoing-http GET,POST https://api.example/v1/*"`: another
+origin's full URL, since a page's own origin needs no seek and a path-only
+pattern is refused) and optionally marked
+`, reduced functionality without`. They unlock `fs`, `shell` and
+`sqlite` (and `http` past the page's own origin; `http` itself every page
+has),
 which a page may not name otherwise: `page.ts:3:1: fs needs "seeks
 local-filesystem" at the top of the page`. `database` takes the database's
 name (a letter or `_`, then letters, digits and `_`), one line per database;

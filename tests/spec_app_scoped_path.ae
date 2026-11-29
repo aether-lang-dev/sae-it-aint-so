@@ -1,5 +1,7 @@
-// spec_app_scoped_path.ae — an app's page has no web origin, so a path-only
-// outgoing-http pattern ("/api/*") is refused at load, saying to name the URL.
+// spec_app_scoped_path.ae — a path-only outgoing-http pattern ("/api/*") is
+// refused when the page is read, in an app as in the browser: a page's own
+// origin needs no seek (and an app's page has none), so a scope names the
+// full URL.
 //   SAE_TEST_APP=tests/apps/scoped_path tests/run_spec.sh spec_app_scoped_path
 import std.spec
 import std.string
@@ -10,9 +12,9 @@ main() {
     fw = spec.init()
     uidriver.wait_server()
     spec.describe(fw, "a path-only scope, in an app") {
-        spec.it("is refused at load") callback {
-            b.assert_text("This page cannot run here:", "notice")
-            spec.assert_contains(b.page_texts(), "seeks outgoing-http GET /api/json: a path-only pattern means the page's own origin, and this page has none; name the full URL", "why")
+        spec.it("is refused when the page is read") callback {
+            b.assert_text("This page could not be read:", "notice")
+            spec.assert_contains(b.page_texts(), ":1:1: \"/api/json\": a page reaches its own origin without seeking; a scope names another origin's full URL", "why")
             b.assert_no_text("You should not see this", "none of it ran")
         }
     }

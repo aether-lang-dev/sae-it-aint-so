@@ -3,7 +3,8 @@
 // it. spec_globals compares it with an explicit list, in the browser and in
 // an app, so a new global (a quickjs-ng bump, a page-API addition) fails the
 // spec until someone adds it on purpose. This page seeks nothing, so it gets
-// no http, fs or shell, however it asks for them.
+// no fs or shell, however it asks for them (http every page has: its own
+// origin needs no seek).
 const levels: string[] = [];
 let o: any = globalThis;
 while (o) {

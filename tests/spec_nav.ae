@@ -129,24 +129,26 @@ main() {
             b.back()
             b.assert_page(HOME, "200 ", "Back from the unreadable page")
         }
-        spec.it("a page with scoped seeks makes the requests it names and no others") callback {
+        spec.it("a page with scoped seeks makes the requests it names past its own origin and no others") callback {
             b.click("Scoped requests")
             // The page loads on the fetch actor: wait for it, as every other
             // link here does, before looking for its buttons (a click returns
             // when the link is pressed, not when the next page is built).
             b.assert_text("scoped: (none)", "the scoped page loaded")
+            b.click("Own origin GET")
+            b.assert_text("own origin GET: ok 200", "its own origin is not held to its scopes")
+            b.click("Own origin PUT")
+            b.assert_text("own origin PUT: ok 200", "any method, on its own origin")
             b.click("Sought GET")
-            b.assert_text("sought GET: ok 200", "a sought method and path")
-            b.click("Sought POST")
-            b.assert_text("sought POST: ok 200", "the second method on the same path")
+            b.assert_text("sought GET: ok 200", "a sought method and path on another origin")
             b.click("Unsought path")
-            b.assert_text("unsought path: refused (this page's seeks do not cover GET ${b.test_url("/api/headers")})", "a path it did not seek")
+            b.assert_text("unsought path: refused (this page's seeks do not cover GET http://localhost:8091/api/json)", "a path it did not seek")
             b.click("Unsought method")
-            b.assert_text("unsought method: refused (this page's seeks do not cover PUT ${b.test_url("/api/echo")})", "a method it did not seek")
+            b.assert_text("unsought method: refused (this page's seeks do not cover PUT http://localhost:8091/api/cors)", "a method it did not seek")
             b.click("Redirect within")
             b.assert_text("redirect within: ok 200", "a redirect to a sought URL is followed")
             b.click("Redirect beyond")
-            b.assert_text("redirect beyond: refused (redirected to ${b.test_url("/api/headers")}: this page's seeks do not cover GET ${b.test_url("/api/headers")})",
+            b.assert_text("redirect beyond: refused (redirected to http://localhost:8091/api/json: this page's seeks do not cover GET http://localhost:8091/api/json)",
                 "a redirect is held to the scopes too")
             b.click("Home")
             b.assert_page(HOME, "200 ", "home")

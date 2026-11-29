@@ -1,3 +1,3 @@
 ui.text("hello");
-http.get("/x", (res: any) => {});
-// error: 2:1: http needs "seeks outgoing-http" at the top of the page
+fs.read("/x");
+// error: 2:1: fs needs "seeks local-filesystem" at the top of the page

@@ -1,6 +1,6 @@
 // spec_app_nohttp.ae — an app whose app.json has no capabilities.http has
-// no network at all (deny by default), while its own app:/ pages load and
-// navigate.
+// no network at all (deny by default): its pages have http, and every
+// request is refused, while its own app:/ pages load and navigate.
 //   SAE_TEST_APP=tests/apps/nohttp tests/run_spec.sh spec_app_nohttp
 import std.spec
 import std.string
@@ -11,19 +11,21 @@ main() {
     fw = spec.init()
     uidriver.wait_server()
     spec.describe(fw, "app mode: no capabilities.http") {
-        spec.it("the start page loads, without http") callback {
-            b.assert_text("No http app: http is undefined", "http is absent")
+        spec.it("the start page loads, and its requests are refused") callback {
+            b.assert_text("No http app: http is object", "every page has http")
+            b.click("Try network")
+            b.assert_text("network: refused (http://127.0.0.1:8091/api/echo?msg=x: an app's page reaches the network only by seeking outgoing-http, where app.json grants it)", "no network without the grant")
         }
         spec.it("its own pages navigate") callback {
             b.click("Next page")
             b.assert_text("Second page", "navigated")
             b.click("Back")
-            b.assert_text("No http app: http is undefined", "and back")
+            b.assert_text("No http app: http is object", "and back")
         }
         spec.it("leaving for a URL is refused, and the page stays") callback {
             b.click("Leave")
             spec.assert_true(b.wait_for_console("refused http://127.0.0.1:8091/"), "refused")
-            b.assert_text("No http app: http is undefined", "still here")
+            b.assert_text("No http app: http is object", "still here")
         }
         spec.it("a page that needs the network is refused at load") callback {
             b.click("Needs network")

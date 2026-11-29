@@ -97,8 +97,9 @@ Aether's `hide` (`aether/docs/hide-and-seal.md`):
   grant: /etc/passwd`.
 - **The browser never has `fs` or `shell`**, whatever a page asks: the
   objects throw "not available to a web page". In the browser `http`
-  reaches the page's own origin, and another origin only with that origin's
-  consent on its answer (`Sae-Allow-Origin`, README "Browser security rules").
+  reaches the page's own origin, sought or not, and another origin only if
+  the page seeks `outgoing-http` and with that origin's consent on its
+  answer (`Sae-Allow-Origin`, README "Browser security rules").
 
 The grants are fixed when the app starts. A page cannot widen them; nothing a
 page does at run time can.
@@ -173,7 +174,7 @@ A line is `seeks <privilege> [<methods> <pattern>][, reduced functionality witho
   | Privilege | Unlocks | A web page in the browser | An app |
   |---|---|---|---|
   | `local-filesystem` | `fs` | never | if `app.json` grants `fs` |
-  | `outgoing-http` | `http` | yes: its own origin, and others with their consent (the CORS-alike) | if `app.json` grants `http` |
+  | `outgoing-http` | `http` past the page's own origin (`http` itself, to its own origin, every page has) | yes: others with their consent (the CORS-alike) | if `app.json` grants `http` (an app's pages have no origin of their own: all of its network) |
   | `open-urls` | `shell.open` | never | if `app.json` grants `shell.open` |
   | `database <name>` | `sqlite.<name>` (one line per database) | never | if `app.json` declares that name under `capabilities.sqlite` |
   | `documents` | `documents` | never (yet: a server-backed form is planned) | if `app.json` has `capabilities.documents` |
@@ -181,8 +182,8 @@ A line is `seeks <privilege> [<methods> <pattern>][, reduced functionality witho
   | `clipboard-read` | reading `clipboard` at any time | never | if `app.json`'s `capabilities.clipboard` has `"read"` |
   | `control-bus` | `bus` (`serve`, `stop`) | never | if `app.json` declares `capabilities.controlBus`, on the desktop; it listens only when the person starts the app with `--control-bus` |
 
-  `ui`, `vg`, `storage` and `browserContext` every page has; they are not
-  sought.
+  `ui`, `vg`, `http` (to its own origin), `storage` and `browserContext`
+  every page has; they are not sought.
 - **A scope** narrows it to what the page will actually do. `database`
   takes the database's name, which is the whole privilege: `"seeks database
   notes"` and `"seeks database atlas"` are two privileges, each required or
@@ -200,19 +201,22 @@ A line is `seeks <privilege> [<methods> <pattern>][, reduced functionality witho
 
 ### URL patterns
 
-`https://api.github.com/notifications/*` or `/api/*`. The scheme, host and
-port are matched exactly (no `*` in them); the path is a glob where `*` is
-any run of characters but `/` and `**` any run at all. The query and
-fragment are not part of the match. A pattern starting with `/` means the
-page's own origin; an app's pages have none, so they name the full URL.
+`https://api.github.com/notifications/*`. The scheme, host and port are
+matched exactly (no `*` in them); the path is a glob where `*` is any run
+of characters but `/` and `**` any run at all. The query and fragment are
+not part of the match. A pattern names another origin's full URL: a page's
+own origin needs no seek and is never held to its scopes, so a path-only
+pattern (`/api/*`) is refused when the page is read (`"/api/*": a page
+reaches its own origin without seeking; a scope names another origin's
+full URL`).
 
 ### Checked three times
 
 - **Naming needs seeking.** A page that does not seek a privilege has no
-  object for it at all (`globalThis["ht" + "tp"]` is undefined too; a page
+  object for it at all (`globalThis["f" + "s"]` is undefined too; a page
   that seeks no database has no `sqlite`, and `sqlite` holds only the
   databases sought), and
-  one that names `fs`, `http`, `shell` or `sqlite`
+  one that names `fs`, `shell` or `sqlite`
   without a line that unlocks it is refused when it is read, at the line:
   `page.ts:12:5: fs needs "seeks local-filesystem" at the top of the page`
   (`sqlite needs "seeks database <name>" at the top of the page`).
@@ -230,9 +234,15 @@ page's own origin; an app's pages have none, so they name the full URL.
   grants`). None of the page runs; nothing fails halfway. An optional
   privilege that cannot be granted, or whose scope reaches past the grant,
   is left out instead.
-- **Every request is held to the scopes.** A request the scopes do not
-  cover is refused like one the grant does not: `res.ok === false`, with
-  `this page's seeks do not cover PUT http://host/api/echo` in `res.error`.
+- **Every request is held to the scopes.** A request past the page's own
+  origin that the scopes do not cover is refused like one the grant does
+  not: `res.ok === false`, with `this page's seeks do not cover PUT
+  http://host/api/echo` in `res.error`. One from a page that does not seek
+  `outgoing-http` (or was not granted it) is refused the same way: `<url>
+  is not this page's origin: another origin needs "seeks outgoing-http"`
+  in the browser, `<url>: an app's page reaches the network only by seeking
+  outgoing-http, where app.json grants it` in an app. Its own origin a web
+  page always reaches.
   The grant is checked first and the scopes after, so a scope never widens
   anything.
 

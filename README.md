@@ -281,8 +281,11 @@ Tsyne's `examples/sandbox-breakout`) and its happy path in
   (`tests/spec_keys.ae` types into the address bar and finds the page heard
   nothing).
 - **Same-origin by construction.** A page's `http` reaches its own origin
-  without asking. Another origin it may *request*, under the CORS-alike
-  below; nothing else.
+  without asking: every page has `http`, and its own origin needs no seek
+  (any method, as on the web). Another origin it may *request* only if it
+  seeks `outgoing-http`, under the CORS-alike below; nothing else. Unsought,
+  another origin is refused with `<url> is not this page's origin: another
+  origin needs "seeks outgoing-http"`, logged once.
 - **The CORS-alike** (roadmap 1.2; the header name is decision 3). A page
   may request another origin; sae sends `Origin: <the page's origin>` (its
   own, never one the page sets), never a `Referer`, and drops the page's own
@@ -442,7 +445,7 @@ A page says at its top which privileges it seeks, one per line:
 
 ```ts
 "seeks local-filesystem";   // unlocks fs
-"seeks outgoing-http";      // unlocks http
+"seeks outgoing-http";      // http past the page's own origin
 "seeks open-urls";          // unlocks shell.open
 "seeks print";              // unlocks printing (app.json capabilities.print)
 "seeks database notes";     // unlocks sqlite.notes (one line per database)
@@ -452,19 +455,22 @@ A page says at its top which privileges it seeks, one per line:
 "seeks control-bus";        // unlocks bus: other programs drive the app (app.json's controlBus, --control-bus)
 ```
 
-`ui`, `vg`, `storage`, `browserContext` and the timer globals (`setTimeout`
-and friends, page-scoped, so never sought) every page has; an object it
-does not seek it does not have, by any route (`tests/spec_globals.ae` holds
-the whole global surface to a list, in both modes). A page that
-names `fs`, `http` or `shell` without seeking it is refused when it is read
+`ui`, `vg`, `http` (its own origin), `storage`, `browserContext` and the
+timer globals (`setTimeout` and friends, page-scoped, so never sought)
+every page has; an object it does not seek it does not have, by any route
+(`tests/spec_globals.ae` holds the whole global surface to a list, in both
+modes). A page that
+names `fs` or `shell` without seeking it is refused when it is read
 (`page:4:1: fs needs "seeks local-filesystem" at the top of the page`), and
 one that seeks what its context does not grant is refused before any of it
 runs, saying what is missing (`seeks local-filesystem, which a web page in
 the browser cannot have`). A seek can be narrowed to what the page will
-actually do, and sae holds every request to it, redirects included:
+actually do, and sae holds every request to it, redirects included (a
+page's own origin is never held to its scopes, and a path-only scope is
+refused: it would name what needs no seek):
 
 ```ts
-"seeks outgoing-http GET,POST /api/*";            // these methods, this path, its own origin
+"seeks outgoing-http GET,POST https://api.example/v1/*";   // past its own origin: these methods, these paths
 "seeks local-filesystem, reduced functionality without";   // loads without it; fs is then absent
 ```
 
@@ -904,8 +910,9 @@ after Tauri's HTTP-plugin scopes:
   is logged once on the console.
 - `app:/` pages are not network: they load and navigate whatever the list
   says, and an app loads no page from anywhere else (`start` included).
-- Browser mode has no list: a web page reaches its own origin, and another
-  origin only with that origin's consent (the CORS-alike, "Browser security
+- Browser mode has no list: a web page reaches its own origin, sought or
+  not, and another origin only if it seeks `outgoing-http` and with that
+  origin's consent (the CORS-alike, "Browser security
   rules").
 
 `capabilities.sqlite` gives an app databases it owns, by name, the engine

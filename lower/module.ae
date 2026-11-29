@@ -986,7 +986,7 @@ names_of_(list: string) -> string {
 // takes a native module's name the same way ("seeks native engine",
 // natives.engine: docs/natives.md).
 const SEEKABLE = ",local-filesystem:fs,outgoing-http:http,open-urls:shell,print:printing,database:sqlite,native:natives,documents:documents,clipboard:clipboard,clipboard-read:clipboard,control-bus:bus,backend:backend,"
-const PRIVILEGED = ",fs,http,shell,printing,sqlite,documents,clipboard,bus,backend,"
+const PRIVILEGED = ",fs,shell,printing,sqlite,documents,clipboard,bus,backend,"
 
 // The object a privilege unlocks ("local-filesystem" -> "fs"), or "".
 object_of_(privilege: string) -> string {
@@ -1013,12 +1013,13 @@ privilege_of_(obj: string) -> string {
 //
 //     "seeks outgoing-http";
 //     "seeks outgoing-http GET,PATCH https://api.github.com/notifications/*";
-//     "seeks outgoing-http GET /api/*, reduced functionality without";
+//     "seeks outgoing-http GET https://tiles.example/**, reduced functionality without";
 //     "seeks database fred";
 //
 // The page may then name the objects those unlock. The kernel checks each
 // against what the context grants before the page runs, and checks every
-// request against the page's scopes. docs/app-capabilities.md.
+// request past its own origin against the page's scopes (its own origin
+// needs no seek). docs/app-capabilities.md.
 const OPTIONAL_SUFFIX = ", reduced functionality without"
 const HTTP_VERBS = ",GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS,"
 
@@ -1067,12 +1068,14 @@ http_scope_error_(verbs: string, pattern: string) -> string {
         }
         i = i + 1
     }
-    if string.starts_with(pattern, "/") == 1 { return "" }
+    if string.starts_with(pattern, "/") == 1 {
+        return "\"${pattern}\": a page reaches its own origin without seeking; a scope names another origin's full URL (https://host/path)"
+    }
     rest = ""
     if string.starts_with(pattern, "https://") == 1 { rest = string.substring(pattern, 8, string.length(pattern)) }
     if string.starts_with(pattern, "http://") == 1 { rest = string.substring(pattern, 7, string.length(pattern)) }
     if rest == "" {
-        return "\"${pattern}\" is not a URL pattern: it starts with https://, http:// or / (this page's own origin)"
+        return "\"${pattern}\" is not a URL pattern: it starts with https:// or http://"
     }
     slash = string.index_of(rest, "/")
     host = rest
@@ -1204,8 +1207,8 @@ cap_check_(x: *Lx, i: int) {
         fail_at_(x, tk_start_(x, i), "${nm} is hidden here (a \"hide\" directive)")
         return
     }
-    // fs, http, shell and sqlite need a "seeks" line; ui, vg, storage and
-    // browserContext every page has.
+    // fs, shell and sqlite need a "seeks" line; ui, vg, http (its own origin),
+    // storage and browserContext every page has.
     if string.contains(PRIVILEGED, ",${nm},") == 1 && string.contains(x.sealed, ",${nm},") == 0 {
         if nm == "sqlite" {
             fail_at_(x, tk_start_(x, i), "sqlite needs \"seeks database <name>\" at the top of the page")

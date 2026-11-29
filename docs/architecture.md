@@ -54,7 +54,9 @@ and the guest can only ask, through the gate, for what a service will do.
    anything is touched (`docs/app-capabilities.md`).
 5. **What the page seeks, checked twice.** `"seeks local-filesystem";`
    (and `outgoing-http`, `open-urls`) at the top of a page: the lowerer
-   refuses a page that names `fs`, `http` or `shell` without seeking it,
+   refuses a page that names `fs` or `shell` without seeking it (`http`
+   every page has; past its own origin, `outgoing-http` is checked per
+   request),
    and the kernel refuses, before any of it runs, a page that seeks what
    its context does not grant, saying what is missing.
 

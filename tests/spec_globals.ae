@@ -20,14 +20,15 @@ import uidriver
 // quickjs-libc: no std, os, scriptArgs, setTimeout or module loader).
 const LANGUAGE = "Object Function Error EvalError RangeError ReferenceError SyntaxError TypeError URIError InternalError AggregateError SuppressedError Iterator Array parseInt parseFloat isNaN isFinite queueMicrotask decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape Infinity NaN undefined eval Number Boolean String Math Reflect Symbol DisposableStack globalThis BigInt Date RegExp JSON Proxy Map Set WeakMap WeakSet ArrayBuffer SharedArrayBuffer Uint8ClampedArray Int8Array Uint8Array Int16Array Uint16Array Int32Array Uint32Array BigInt64Array BigUint64Array Float16Array Float32Array Float64Array DataView Atomics Promise AsyncDisposableStack WeakRef FinalizationRegistry DOMException btoa atob Symbol(Symbol.toStringTag)"
 
-// What api_register_ gives every page, in either mode. The six timer names
+// What api_register_ gives every page, in either mode (http too: a page's
+// own origin needs no seek, and what lies past it is held per request). The six timer names
 // are sae's (the same page-scoped queue as ui.timer, so no grant), not
 // quickjs-libc's: added on purpose with them (docs/page-services.md, 4).
 // The reactive surface (docs/roadmap.md 3.4; src/sae_prelude.js): state,
 // computed, bind, bind_enabled, bind_hidden, each and batch are page-scoped
 // (cells and bindings go with the page's widgets), so they are globals in
 // every page, browser or app.
-const SAE_EVERY_PAGE = "performance ui vg gfx storage browserContext print setTimeout setInterval clearTimeout clearInterval requestAnimationFrame cancelAnimationFrame state computed bind bind_enabled bind_hidden each batch"
+const SAE_EVERY_PAGE = "performance ui vg gfx http storage browserContext print setTimeout setInterval clearTimeout clearInterval requestAnimationFrame cancelAnimationFrame state computed bind bind_enabled bind_hidden each batch"
 
 // Object.prototype, the one prototype above globalThis.
 const OBJECT_PROTO = "toString toLocaleString valueOf hasOwnProperty isPrototypeOf propertyIsEnumerable __proto__ __defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ constructor"
@@ -81,7 +82,7 @@ main() {
             assert_surface(line_of("G1: "), OBJECT_PROTO, "Object.prototype")
         }
         spec.it("unsought privileges are absent, not only unnamed") callback {
-            b.assert_text("computed: undefined undefined undefined", "globalThis[\"ht\" + \"tp\"], fs, shell")
+            b.assert_text("computed: object undefined undefined", "globalThis[\"ht\" + \"tp\"] (every page's), fs, shell")
         }
         spec.it("there is no module loader: import() rejects") callback {
             spec.assert_true(b.wait_for_text("import: rejected ReferenceError"), "nothing loaded")
@@ -89,8 +90,8 @@ main() {
         spec.it("a page that seeks all three gets each only where its context grants it") callback {
             b.click("Seeking page")
             spec.assert_true(b.wait_for_text("seeking levels: 2"), "loaded")
-            granted = "http"
-            if in_app == 1 { granted = "http fs shell" }
+            granted = ""
+            if in_app == 1 { granted = "fs shell" }
             assert_surface(line_of("S0: "), "${LANGUAGE} ${SAE_EVERY_PAGE} ${granted}", "globalThis")
         }
     }

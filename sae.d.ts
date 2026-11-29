@@ -416,7 +416,6 @@ declare const ui: {
   /** A multi-line text field; bind binds it both ways to a string state. */
   textarea(placeholder?: string, onChange?: (text: string) => void): sae.Widget;
 };
-/** @seeks outgoing-http */
 declare const http: {
   /** GETs url on an actor; fn(res) runs on the UI thread. Where a page may reach is the kernel's decision: refused, res.ok is false and res.error says why. */
   get(url: string, fn: (res: sae.HttpResponse) => void): sae.HttpRequest;

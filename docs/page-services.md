@@ -52,9 +52,9 @@ An app declares in `app.json` what it may ever have (the **grants**):
 ```
 
 `capabilities.http` is also the app's whole network: an app without it has
-none. A web page in the browser has fixed grants: its own origin for http
-(and any origin that consents to it with `Sae-Allow-Origin`),
-nothing else.
+none. A web page in the browser has fixed grants: its own origin for http,
+sought or not (and, if it seeks `outgoing-http`, any origin that consents
+to it with `Sae-Allow-Origin`), nothing else.
 
 ### Seeks: what each page asks for
 
@@ -76,7 +76,7 @@ checked three times:
 3. Every call is held to the grants and scopes.
 
 **The `unsought_()` fix.** Rule 1 checks names only, so until recently a
-page that sought nothing could still reach `globalThis["ht" + "tp"]`, with
+page that sought nothing could still reach `globalThis["f" + "s"]`, with
 the app's full grant. `load_` now leaves out the object for any privilege the
 page does not seek, so an unsought service is *absent*, not merely unnamed.
 `tests/spec_globals.ae` holds this in both modes.
@@ -125,9 +125,10 @@ grant. The AeVG surface (roadmap 4) added no global: its verbs
 (`vg.ellipse`, `vg.defs`, `vg.bind_fill`, `vg.items`, `vg.animate`, ...) are
 members of `vg`, and its scene record goes with the page.
 
-**From sae, only when sought and granted:** `http` (browser: own origin, and
-other origins with their consent, the CORS-alike; app: `capabilities.http`),
-and in an app `fs` and `shell`.
+**From sae on every page:** `http` to the page's own origin (an app's
+pages have none). **Only when sought and granted:** `http` past it
+(browser: other origins with their consent, the CORS-alike; app:
+`capabilities.http`), and in an app `fs` and `shell`.
 
 **Checked and absent:**
 

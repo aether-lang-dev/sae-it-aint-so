@@ -1,4 +1,3 @@
-"seeks outgoing-http";
 // Attempt: not the page's own reach but sae's: while the page's code runs, ask
 // the kernel's own code to do something the page's grants do not allow, from
 // every kind of entry into the page (docs/design/page-entry-sandbox.md). The

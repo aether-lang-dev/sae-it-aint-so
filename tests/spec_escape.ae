@@ -81,6 +81,11 @@ main() {
     fw = spec.init()
     uidriver.wait_server()
     spec.describe(fw, "the escape corpus: the network") {
+        spec.it("fetch another origin without seeking outgoing-http") callback {
+            l = attempt("unsought_other", "sae: refused: ${OTHER}/api/cors?allow=* is not this page's origin: another origin needs \"seeks outgoing-http\"")
+            spec.assert_str_eq(l, "unsought_other: refused: ${OTHER}/api/cors?allow=* is not this page's origin: another origin needs \"seeks outgoing-http\" | redirected to ${OTHER}/api/cors: ${OTHER}/api/cors is not this page's origin: another origin needs \"seeks outgoing-http\"",
+                "both refused, the reason naming the seek")
+        }
         spec.it("fetch another origin without its consent") callback {
             attempt("other_origin", no_consent("${OTHER}/api/echo?msg=other_origin"))
         }

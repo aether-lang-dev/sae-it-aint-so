@@ -9713,6 +9713,8 @@ struct HttpJob {
     net: ptr         // the browser's services/net, which every hop is held to
     inbox: ptr       // the HttpInbox its fetcher hands it to when done
     app: int         // 1 in app mode (the escape rules are the browser's)
+    beyond: int      // 1 if the page seeks outgoing-http (and was granted it):
+                     //   it may reach past its own origin
 }
 
 // A request a page is waiting on: which page (by load), and its callback.
@@ -9878,10 +9880,10 @@ http_do_(jp: ptr) {
             method = "GET"
             body = ""
         }
-        why = http_refusal_(j.net, j.app, j.page_url, j.scopes, method, next)
+        why = http_refusal_(j.net, j.app, j.beyond, j.page_url, j.scopes, method, next)
         if why != "" {
             j.err = "redirected to ${next}: ${why}"
-            if net.refusal(j.net, next) != "" { j.refused_hop = 1 }
+            if net.refusal(j.net, next) != "" || j.beyond == 0 { j.refused_hop = 1 }
             return
         }
         if string.string_substring(next, 0, origin_end_(next)) != host0 { cross = 1 }
@@ -9962,29 +9964,35 @@ net_log_(why: string) {
     fflush(sae_stdout())
 }
 
-// "" if a page at page_url, with these scopes ("" when it seeks
-// outgoing-http unscoped), may make this request, else why not. The grant
-// (app.json, or a web page's own origin) is checked first, then the scopes.
-http_refusal_(nt: ptr, app: int, page_url: string, scopes: string, method: string, url: string) -> string {
+// "" if a page at page_url may make this request, else why not. Its own
+// origin it may always reach, any method, sought or not (the web's
+// same-origin rule). Past it only if it seeks outgoing-http (beyond, and the
+// context granted it): app.json capabilities.http in an app, whose pages
+// have no web origin; another origin's consent in the browser (the
+// CORS-alike decides on the response). Its scopes ("" when it seeks
+// outgoing-http unscoped) hold only the requests past its own origin.
+http_refusal_(nt: ptr, app: int, beyond: int, page_url: string, scopes: string, method: string, url: string) -> string {
     if is_http_(url) == 0 { return "http.get/post takes an http(s) URL: ${url}" }
-    granted = 0
+    if app == 0 && is_http_(page_url) == 1 {
+        po = string.string_substring(page_url, 0, origin_end_(page_url))
+        uo = string.string_substring(url, 0, origin_end_(url))
+        if po == uo { return "" }
+    }
+    if beyond == 0 {
+        if app == 1 { return "${url}: an app's page reaches the network only by seeking outgoing-http, where app.json grants it" }
+        return "${url} is not this page's origin: another origin needs \"seeks outgoing-http\""
+    }
     if app == 1 {
         // app.json capabilities.http, held by services/net: the server first,
         // then the path prefix.
         nwhy = net.refusal(nt, url)
         if nwhy != "" { return nwhy }
-        granted = 1
-    }
-    if granted == 0 {
+    } else {
         if is_http_(page_url) == 0 { return "a page may reach only its own origin: ${url}" }
-        po = string.string_substring(page_url, 0, origin_end_(page_url))
-        uo = string.string_substring(url, 0, origin_end_(url))
         // wave1/escape: another origin may be tried (the CORS-alike decides on
         // the response); mixed content may not.
-        if po != uo {
-            ew = esc_cross_why_(page_url, url)
-            if ew != "" { return ew }
-        }
+        ew = esc_cross_why_(page_url, url)
+        if ew != "" { return ew }
     }
     if scopes != "" && scope_covers_(scopes, method, url) == 0 {
         return "this page's seeks do not cover ${method} ${url}"
@@ -10023,8 +10031,13 @@ http_start_(p: *Page, method: string, url_arg: string, body: string, ctype: stri
     j.app = 0
     if (p.browser as *Browser).app_dir != "" { j.app = 1 }
     j.scopes = p.http_scopes
+    j.beyond = 1
+    if string.contains(p.absent, ",outgoing-http,") == 1 { j.beyond = 0 }
     j.refused_hop = 0
-    j.err = http_refusal_(j.net, j.app, p.url, p.http_scopes, method, url)
+    j.err = http_refusal_(j.net, j.app, j.beyond, p.url, p.http_scopes, method, url)
+    // A page that seeks nothing past its origin, refused: logged once (the
+    // escape corpus's rule), as a refused hop is.
+    if j.err != "" && j.beyond == 0 { j.refused_hop = 1 }
     w = heap.new(HttpWait)
     w.id = j.id
     w.page = p as ptr
@@ -10272,8 +10285,8 @@ seek_refusal_(b: *Browser, url: string, seeks: string) -> string {
 }
 
 // A page's outgoing-http scopes (lowerer lines "outgoing-http\tVERBS\tpattern")
-// checked against what this context grants, with path-only patterns ("/api/*")
-// made absolute against the page's own origin. Returns the scopes as the
+// checked against what this context grants (each names another origin's full
+// URL: the lowerer refuses a path-only one). Returns the scopes as the
 // page keeps them ("VERBS\tpattern" lines) and "", or "" and why the page
 // cannot run. A scope must lie inside the grant: within app.json's http
 // prefixes in an app, on the page's own origin in the browser.
@@ -10291,12 +10304,6 @@ http_scopes_for_(b: *Browser, page_url: string, scopes: string) -> (string, stri
             verbs = string.string_substring(rest, 0, tab)
             pat = string.string_substring(rest, tab + 1, string.length(rest))
             shown = "seeks outgoing-http ${verbs} ${pat}"
-            if string.string_starts_with(pat, "/") == 1 {
-                if is_http_(page_url) == 0 {
-                    return "", "${page_url} ${shown}: a path-only pattern means the page's own origin, and this page has none; name the full URL"
-                }
-                pat = string.concat(string.string_substring(page_url, 0, origin_end_(page_url)), pat)
-            }
             if b.app_dir != "" {
                 lit = pat
                 star = string.index_of(pat, "*")
@@ -12695,9 +12702,10 @@ gate_spec_(g: *Gate) {
             doc("A multi-line text field; bind binds it both ways to a string state.")
         }
     }
-    // A privilege the page can do without and was not granted has no object at
-    // all, so `typeof http === "undefined"` tells the page.
-    space(g, "http", WHEN_APP_OR_WEB_SEEKS, "outgoing-http") {
+    // Every page has http: its own origin needs no seek. What lies past it
+    // is what "seeks outgoing-http" asks for, held per request
+    // (http_refusal_), so the space names the seek but is always on.
+    space(g, "http", WHEN_ALWAYS, "outgoing-http") {
         reach("http_cancel_, http_start_, strarr")
         api("get", sae_http_get, 2) {
             arg("url", T_STR)
@@ -14270,7 +14278,7 @@ load_(b: *Browser, url: string) {
     absent = absent_of_(b, optional)
     // A privilege the page does not seek at all has no object either. The
     // lowerer refuses a page that names one unsought, but only by name:
-    // without this, globalThis["ht" + "tp"] would reach it.
+    // without this, globalThis["f" + "s"] would reach it.
     absent = string.concat(absent, unsought_(seeks, optional))
     scopes, swhy = http_scopes_for_(b, final_url, page_scopes)
     if swhy != "" {

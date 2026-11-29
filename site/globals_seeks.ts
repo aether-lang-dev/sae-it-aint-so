@@ -2,7 +2,8 @@
 "seeks local-filesystem, reduced functionality without";
 "seeks open-urls, reduced functionality without";
 // globals.ts's survey, from a page that seeks all three privileges, each
-// optional: it gets each object only where its context grants it.
+// optional: it gets fs and shell only where its context grants them (http
+// every page has; the seek reaches past its origin where granted).
 const levels: string[] = [];
 let o: any = globalThis;
 while (o) {

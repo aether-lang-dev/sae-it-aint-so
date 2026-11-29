@@ -271,7 +271,10 @@ sed -n 's/^const SEEKABLE = "\(.*\)"$/\1/p' "$LOWER" | list_of > "$WORK/seekable
 same "lower/module.ae SEEKABLE is the spec's privilege:object pairs (and clipboard-read:clipboard)" "$WORK/seeks-plus.txt" "$WORK/seekable.txt" "< spec, > SEEKABLE"
 # PRIVILEGED: the objects the lowerer refuses unless sought: every sought object
 # of the spec but natives (natives.x is not refused at lowering: it is a ReferenceError at run time)
-sed 's/.*://' "$WORK/seeks.txt" | grep -v '^natives$' | LC_ALL=C sort -u > "$WORK/privileged-spec.txt"
+# and those every page has, whose seek reaches further (http: its own origin
+# needs no seek, "when":"always")
+grep '"when":"always"' "$WORK/describe.jsonl" | sed -n 's/.*"space":"\([^"]*\)".*"seek":"[^"][^"]*".*/\1/p' | LC_ALL=C sort -u > "$WORK/always-sought.txt"
+sed 's/.*://' "$WORK/seeks.txt" | grep -v '^natives$' | LC_ALL=C sort -u | LC_ALL=C comm -23 - "$WORK/always-sought.txt" > "$WORK/privileged-spec.txt"
 sed -n 's/^const PRIVILEGED = "\(.*\)"$/\1/p' "$LOWER" | list_of > "$WORK/privileged.txt"
 same "lower/module.ae PRIVILEGED is the spec's sought objects (less natives)" "$WORK/privileged-spec.txt" "$WORK/privileged.txt" "< spec, > PRIVILEGED"
 # unsought_: the privileges that are one name each; database and native take a name each

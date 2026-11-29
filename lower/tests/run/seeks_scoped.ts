@@ -1,4 +1,4 @@
-"seeks outgoing-http GET,POST /api/*";
+"seeks outgoing-http GET,POST https://api.example.com/v1/form";
 "seeks outgoing-http GET https://api.example.com/v1/**";
 "seeks local-filesystem, reduced functionality without";
 // Scoped and optional seeks: the page may name http and fs, and lowers to
