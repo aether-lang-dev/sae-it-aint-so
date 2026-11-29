@@ -9,7 +9,10 @@ below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
 `ae3d.batch` layout (version 3, aether-lang-dev/ae3d#1110: textures, sent as
 image files the GPU helper decodes (ae3d.picture: PNG, JPEG, GIF, TGA, BMP),
-colour maps and three.js's MeshBasicMaterial; version 2, #1109, added lights,
+colour maps and three.js's MeshBasicMaterial; then, its header grown to 48
+words and its lights to 44, three.js's MeshLambertMaterial, hemisphere and
+spot lights (a spot's map projected), PCF shadow maps from two lights,
+NeutralToneMapping, a linear Fog, and lines for LineBasicMaterial; version 2, #1109, added lights,
 vertex colours and the MeshStandardMaterial beside the MeshNormalMaterial;
 version 1 was #1102), which three.js's
 `AeRenderer` writes (aether-lang-dev/three.js, branch `sae-port`,

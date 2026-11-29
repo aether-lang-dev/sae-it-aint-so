@@ -879,10 +879,12 @@ gfx.free(scene);                               // its view goes blank, its pixel
 ```
 
 A page describes its 3D frame in one buffer a frame, in ae3d's
-`ae3d.batch` layout (version 3: the eye's view and lens, the lights, the
-textures new since as image files the GPU helper decodes, each draw's world
-matrix, material and map, the meshes new or changed since with their vertex
-colours if they have them; aether-lang-dev/ae3d#1110, version 2 was #1109,
+`ae3d.batch` layout (version 3: the eye's view and lens, the tone mapping
+and fog, the lights (ambient, hemisphere, directional and spot, two of them
+casting shadows or projecting maps), the textures new since as image files
+the GPU helper decodes, each draw's world matrix, material, map and shadow
+flags, the meshes new or changed since with their vertex colours if they
+have them, or as lines; aether-lang-dev/ae3d#1110, version 2 was #1109,
 version 1 #1102);
 no shader text, path or GPU handle comes from the page (`docs/gpu-pages.md`).
 three.js's `AeRenderer` (aether-lang-dev/three.js, branch `sae-port`) writes

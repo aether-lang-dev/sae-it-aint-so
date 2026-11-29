@@ -198,7 +198,7 @@ main() {
             r3 = said_(g, null)
             spec.assert_true(string.string_starts_with(r3, "err 1 submit: ") == 1, "a batch that is not one refused: ${r3}")
             _m2 = mem.set_u32_le(bad, 0, 826426689)
-            _m3 = mem.set_u32_le(bad, 46 * 4, 99)
+            _m3 = mem.set_u32_le(bad, 54 * 4, 99)
             _s4 = gfx.send_frame(g, gfx.submit_frame(1, 1, bad, nb), 0)
             r4 = said_(g, null)
             spec.assert_true(string.string_starts_with(r4, "err 1 submit: ") == 1, "a draw of a mesh it has not refused: ${r4}")

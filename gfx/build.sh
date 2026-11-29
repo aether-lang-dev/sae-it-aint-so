@@ -5,9 +5,10 @@
 #   gfx/build.sh                         # against the sibling checkout ../ae3d
 #   AE3D_DIR=/path/to/ae3d gfx/build.sh  # against another (a worktree of a branch)
 #
-# ae3d needs ae3d.batch at version 3 (textures, maps, the basic material:
-# aether-lang-dev/ae3d#1110; version 2, lights and the standard material,
-# was #1109) and its deps/aephysics submodule checked out. Linux needs
+# ae3d needs ae3d.batch at version 3 with its 48-word header (textures,
+# maps, the basic and Lambert materials, spot and hemisphere lights,
+# shadows, fog, tone mapping and lines: aether-lang-dev/ae3d#1110; version
+# 2, lights and the standard material, was #1109) and its deps/aephysics submodule checked out. Linux needs
 # GLFW and the system's GL; macOS draws through CGL (no window, no GLFW at
 # run time), with Homebrew's GLFW to link.
 set -eu
@@ -18,8 +19,8 @@ if [ ! -f "$AE3D_DIR/src/ae3d/batch/module.ae" ]; then
     echo "gfx/build.sh: $AE3D_DIR has no ae3d.batch (aether-lang-dev/ae3d#1102); set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
-if ! grep -q '^const VERSION = 3$' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
-    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 3, which sae checks pages' batches against (aether-lang-dev/ae3d#1110); set AE3D_DIR to an ae3d checkout with it" >&2
+if ! grep -q '^const VERSION = 3$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const HEADER_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
+    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 3 with a 48-word header, which sae checks pages' batches against (aether-lang-dev/ae3d#1110); set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
 if [ ! -f "$AE3D_DIR/deps/aephysics/aether.toml" ]; then

@@ -179,7 +179,9 @@ send_frame(h: ptr, frame: string, picture_max: int) -> string {
 poll(h: ptr) -> (ptr, string) {
     if alive(h) == 0 { return null, why(h) }
     g = h as *Gfx
-    while true {
+    // Each pass reads one frame; hello and probe are taken and the next
+    // read. A helper that stops is answered for inside the loop.
+    while alive(h) == 1 {
         f, err = backend.poll(g.be)
         if err != "" { return null, why(h) }
         if f == "" { return null, "" }
@@ -194,7 +196,7 @@ poll(h: ptr) -> (ptr, string) {
         }
         if r != null { return r, "" }
     }
-    return null, ""
+    return null, why(h)
 }
 
 fail_(g: *Gfx, why: string) {
