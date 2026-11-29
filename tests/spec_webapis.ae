@@ -1,0 +1,80 @@
+// spec_webapis.ae — the web's small standard objects every page has, with no
+// seek (site/webapis.ts): AbortController and AbortSignal, http's signal
+// option (aborted before it is sent: nothing reaches the server; aborted in
+// flight: the callback once, res.ok false, and the in-flight cap freed), and
+// UTF-8 TextDecoder and TextEncoder as the WHATWG Encoding standard has them
+// (U+FFFD for each malformed sequence, overlongs and surrogates included;
+// fatal, ignoreBOM, stream).
+//   tests/run_spec.sh spec_webapis
+import std.spec
+import saedriver as b
+import uidriver
+
+// The page printed "W <what>: <expected>".
+saw(what: string, expected: string) {
+    spec.assert_true(b.wait_for_console_secs("W ${what}: ${expected}\n", 10) == 1,
+        "${what}: ${expected} (saw: ${b.console_after("W ${what}: ", 1)})")
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "AbortController, AbortSignal, TextDecoder and TextEncoder, on every page") {
+        spec.it("TextDecoder decodes UTF-8 as the Encoding standard does") callback {
+            b.navigate(b.test_url("/webapis"))
+            spec.assert_true(b.wait_for_text("webapis: ready"), "the page ran to its end")
+            saw("dec ascii", "68 69")
+            saw("dec two", "e9")
+            saw("dec astral", "d83d de00")
+            saw("dec bom", "61")
+            saw("dec bom kept", "feff 61")
+            saw("dec overlong2", "fffd fffd")
+            saw("dec overlong3", "fffd fffd fffd")
+            saw("dec surrogate", "fffd fffd fffd")
+            saw("dec past max", "fffd fffd fffd fffd")
+            saw("dec cut end", "fffd")
+            saw("dec cut mid", "fffd 41")
+            saw("dec lone", "fffd 41")
+            saw("dec ff", "fffd")
+            saw("dec fatal", "threw TypeError")
+            saw("dec fatal ok", "e9")
+            saw("dec stream", "[] [20ac] []")
+            saw("dec stream cut", "fffd")
+            saw("dec views", "zabcz,abc,ab")
+            saw("dec empty", "[][]")
+            saw("dec labels", "utf-8,utf-8,utf-8,threw RangeError")
+            saw("dec flags", "false false true")
+            saw("dec not bytes", "threw TypeError")
+        }
+        spec.it("TextEncoder encodes UTF-8, a lone surrogate as U+FFFD") callback {
+            saw("enc", "utf-8 61 c3 a9 e2 82 ac f0 9f 98 80")
+            saw("enc lone", "78 ef bf bd 79")
+            saw("enc empty", "0 true")
+            saw("enc into", "1 1 61 00 00; 3 5")
+            saw("round trip", "true")
+        }
+        spec.it("AbortController and AbortSignal") callback {
+            saw("abort", "false true AbortError true on abort, listener true, object")
+            saw("abort throws", "threw AbortError")
+            saw("abort reason", "why threw undefined")
+            saw("not aborted throws", "no")
+            saw("signal ctor", "threw TypeError")
+            saw("signal abort", "true AbortError 7")
+            saw("any", "true b went 1")
+            saw("any already", "first")
+            saw("any none", "false")
+            saw("timeout before", "false")
+            saw("timeout", "true TimeoutError true")
+        }
+        spec.it("http takes a signal") callback {
+            saw("http before", "false 0 aborted: AbortError: signal is aborted without reason")
+            saw("http before sent", "0")
+            saw("http mid", "false 0 aborted: enough true")
+            saw("http cap", "8")
+            saw("http fetch", "false aborted: AbortError: signal is aborted without reason")
+            saw("http unaborted", "echo: after")
+            spec.assert_true(b.wait_for_console_secs("W http mid calls: 1", 10), "the aborted request's callback ran once (saw: ${b.console_after("W http mid calls: ", 1)})")
+        }
+    }
+    return spec.run_summary(fw)
+}

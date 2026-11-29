@@ -44,6 +44,12 @@ declare namespace sae {
     headers?: Record<string, string>;
     body?: string;
     contentType?: string;
+    /** Aborts the request: its callback once, res.ok false, res.error "aborted: <reason>". */
+    signal?: AbortSignal;
+  }
+  /** What http.get, post and fetch take last: an AbortSignal that aborts the request. */
+  interface HttpInit {
+    signal?: AbortSignal;
   }
   /** What a sqlite transaction's callback gets: the database's own all, get and run, run inside the transaction. */
   type SqliteTx = Pick<(typeof sqlite)[string], "all" | "get" | "run">;
@@ -59,6 +65,11 @@ declare namespace sae {
   type Timer = number;
   /** An id from requestAnimationFrame, for cancelAnimationFrame. */
   type Frame = number;
+}
+/** quickjs-ng's own (no DOM lib has it here): AbortSignal's reasons are AbortError and TimeoutError. */
+declare class DOMException extends Error {
+  constructor(message?: string, name?: string);
+  readonly code: number;
 }
 declare const ui: {
   /** A column under the current parent; body runs with it as the parent. */
@@ -417,16 +428,16 @@ declare const ui: {
   textarea(placeholder?: string, onChange?: (text: string) => void): sae.Widget;
 };
 declare const http: {
-  /** GETs url on an actor; fn(res) runs on the UI thread. Where a page may reach is the kernel's decision: refused, res.ok is false and res.error says why. */
-  get(url: string, fn: (res: sae.HttpResponse) => void): sae.HttpRequest;
-  /** POSTs body as contentType; fn(res) runs on the UI thread. */
-  post(url: string, body: string, contentType: string, fn: (res: sae.HttpResponse) => void): sae.HttpRequest;
+  /** GETs url on an actor; fn(res) runs on the UI thread. Where a page may reach is the kernel's decision: refused, res.ok is false and res.error says why. init.signal, an AbortSignal, aborts it: fn(res) once, res.ok false, res.error "aborted: <reason>" (already aborted: nothing is sent). */
+  get(url: string, fn: (res: sae.HttpResponse) => void, init?: sae.HttpInit): sae.HttpRequest;
+  /** POSTs body as contentType; fn(res) runs on the UI thread. init.signal aborts it, as for get. */
+  post(url: string, body: string, contentType: string, fn: (res: sae.HttpResponse) => void, init?: sae.HttpInit): sae.HttpRequest;
   /** The request's callback will not run (the request may still finish on its actor). */
   cancel(id: number): void;
-  /** A request of any method, with headers; res.headers holds the answer's, with lowercased names. */
+  /** A request of any method, with headers; res.headers holds the answer's, with lowercased names. options.signal aborts it, as for get. */
   request(options: sae.HttpOptions, fn: (res: sae.HttpResponse) => void): sae.HttpRequest;
-  /** The same request as a promise of the same response object, refused the same way (res.ok false, never a rejection). */
-  fetch(urlOrOptions: string | sae.HttpOptions): Promise<sae.HttpResponse>;
+  /** The same request as a promise of the same response object, refused the same way (res.ok false, never a rejection); aborted by init.signal (or options.signal) the same way too. */
+  fetch(urlOrOptions: string | sae.HttpOptions, init?: sae.HttpInit): Promise<sae.HttpResponse>;
 };
 /** @seeks local-filesystem @appOnly */
 declare const fs: {
@@ -532,6 +543,41 @@ declare function bind_hidden(widget: sae.Widget, state: unknown, invert?: boolea
 declare function each<T>(list: sae.State<T[]>, key: keyof T | ((item: T) => unknown), render: (item: T, i: number) => unknown): sae.Widget;
 /** As ui.batch: the observers of every state fn sets run once, at the end. */
 declare function batch<T>(fn: () => T): T;
+/** Makes an AbortSignal and aborts it: http.get, post, request and fetch take the signal. */
+declare class AbortController {
+  constructor();
+  readonly signal: AbortSignal;
+  abort(reason?: any): void;
+}
+/** Whether, and why, an operation was aborted: from an AbortController, or AbortSignal.abort, timeout (a DOMException TimeoutError after ms) or any. */
+declare class AbortSignal {
+  private constructor();
+  readonly aborted: boolean;
+  readonly reason: any;
+  onabort: ((ev: { type: "abort"; target: AbortSignal }) => void) | null;
+  throwIfAborted(): void;
+  addEventListener(type: "abort", fn: ((ev: { type: "abort"; target: AbortSignal }) => void) | { handleEvent(ev: { type: "abort"; target: AbortSignal }): void }, options?: boolean | { once?: boolean; capture?: boolean; signal?: AbortSignal }): void;
+  removeEventListener(type: "abort", fn: any, options?: boolean | { capture?: boolean }): void;
+  dispatchEvent(ev: { type: string }): boolean;
+  static abort(reason?: any): AbortSignal;
+  static timeout(ms: number): AbortSignal;
+  static any(signals: Iterable<AbortSignal>): AbortSignal;
+}
+/** UTF-8 bytes as text, as the WHATWG Encoding standard decodes them: U+FFFD for each malformed sequence (fatal: a TypeError instead). UTF-8 only; another label is a RangeError. */
+declare class TextDecoder {
+  constructor(label?: string, options?: { fatal?: boolean; ignoreBOM?: boolean });
+  readonly encoding: "utf-8";
+  readonly fatal: boolean;
+  readonly ignoreBOM: boolean;
+  decode(input?: ArrayBuffer | ArrayBufferView, options?: { stream?: boolean }): string;
+}
+/** Text as UTF-8 bytes, a lone surrogate as U+FFFD. */
+declare class TextEncoder {
+  constructor();
+  readonly encoding: "utf-8";
+  encode(input?: string): Uint8Array;
+  encodeInto(source: string, destination: Uint8Array): { read: number; written: number };
+}
 declare const gfx: {
   /** A scene w x h pixels that the page's batches describe; its handle. At most 4 a page, 4096 px each way. */
   scene(w: number, h: number): number;

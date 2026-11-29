@@ -20,6 +20,7 @@ extern aether_error_pages_opts_new() -> ptr
 struct Site {
     dir: string
     port: int // the port it listens on, for the URLs its fake GitHub API puts in its answers
+    hits: string // /api/hits: each key asked for, a line each
 }
 
 // A page is <name>.ts, or <name>.js if there is no .ts; a path that already
@@ -98,6 +99,9 @@ serve_page_(req: ptr, res: ptr, ud: ptr) {
 //   any  /api/headers      -> "<METHOD> x-test=<X-Test header> body=<body>",
 //                             with an X-Answer: forty-two response header
 //   GET  /api/slow?ms=n    -> "slow done", after n milliseconds
+//   GET  /api/hits?k=key   -> "hit", counted; with &count=1, how many hits
+//                             key has had (spec_webapis: a request aborted
+//                             before it is sent never arrives)
 api_echo_get_(req: ptr, res: ptr, ud: ptr) {
     m = http.http_get_query_param(req, "msg")
     if m == null { m = "" }
@@ -125,6 +129,30 @@ api_headers_(req: ptr, res: ptr, ud: ptr) {
     http.response_set_header(res, "Content-Type", "text/plain")
     http.response_set_header(res, "X-Answer", "forty-two")
     http.response_set_body(res, "${http.request_method(req)} x-test=${t} body=${http.request_body(req)}")
+}
+
+api_hits_(req: ptr, res: ptr, ud: ptr) {
+    site = ud as *Site
+    k = http.http_get_query_param(req, "k")
+    if k == null { k = "" }
+    body = "hit"
+    if http.http_get_query_param(req, "count") != null {
+        lines = string.split(site.hits, "\n")
+        n = string.string_array_size(lines)
+        c = 0
+        i = 0
+        while i < n {
+            if string.string_array_get(lines, i) == k { c = c + 1 }
+            i = i + 1
+        }
+        string.string_array_free(lines)
+        body = "${c}"
+    } else {
+        site.hits = string.concat(site.hits, "${k}\n")
+    }
+    http.response_set_status(res, 200)
+    http.response_set_header(res, "Content-Type", "text/plain")
+    http.response_set_body(res, body)
 }
 
 api_slow_(req: ptr, res: ptr, ud: ptr) {
@@ -308,6 +336,7 @@ main() {
         port = p
     }
     site.port = port
+    site.hits = ""
 
     server = http.server_create(port)
     if server == 0 {
@@ -337,6 +366,7 @@ main() {
         t = t + 1
     }
     http.server_get(server, "/api/slow", api_slow_, 0)
+    http.server_get(server, "/api/hits", api_hits_, site)
     // wave1/escape: the browser's security rules
     http.server_get(server, "/api/reqheaders", api_reqheaders_, 0)
     http.server_get(server, "/api/setcookie", api_setcookie_, 0)

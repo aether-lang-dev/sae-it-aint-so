@@ -11,6 +11,7 @@ const names = ["ui", "vg", "gfx", "storage", "browserContext", "performance", "p
   "setTimeout", "setInterval", "clearTimeout", "clearInterval",
   "requestAnimationFrame", "cancelAnimationFrame",
   "state", "computed", "bind", "bind_enabled", "bind_hidden", "each", "batch",
+  "AbortController", "AbortSignal", "TextDecoder", "TextEncoder",
   "http", "fs", "documents", "clipboard", "bus", "backend", "printing", "shell",
   "sqlite", "natives",
   // the hidden objects a wrapper takes and deletes: a page must never see one

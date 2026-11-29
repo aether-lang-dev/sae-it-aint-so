@@ -4451,10 +4451,10 @@ raf_cancel_in_(l: ptr, id: int) {
 // delivered the same way.
 
 sae_http_get(p: *Page, this_val: int, argv: int) -> int {
-    seal except arg_str_, held_fn_, http_start_, own_, quickjs
+    seal except arg_str_, held_fn_, http_signal_arg_, http_start_, own_, quickjs
     ctx = p.ctx
     argc = quickjs.arg_count(ctx, argv)
-    return http_start_(p, "GET", own_(arg_str_(ctx, argv, argc, 0)), "", "", null, held_fn_(ctx, argv, argc, 1))
+    return http_start_(p, "GET", own_(arg_str_(ctx, argv, argc, 0)), "", "", null, held_fn_(ctx, argv, argc, 1), http_signal_arg_(p, argv, argc, 2))
 }
 
 // http.cancel(id): what req.cancel() calls. The request may still run to
@@ -4468,22 +4468,35 @@ sae_http_cancel(p: *Page, this_val: int, argv: int) -> int {
 }
 
 sae_http_post(p: *Page, this_val: int, argv: int) -> int {
-    seal except arg_str_, held_fn_, http_start_, own_, quickjs
+    seal except arg_str_, held_fn_, http_signal_arg_, http_start_, own_, quickjs
     ctx = p.ctx
     argc = quickjs.arg_count(ctx, argv)
     return http_start_(p, "POST", own_(arg_str_(ctx, argv, argc, 0)),
                        own_(arg_str_(ctx, argv, argc, 1)), own_(arg_str_(ctx, argv, argc, 2)),
-                       null, held_fn_(ctx, argv, argc, 3))
+                       null, held_fn_(ctx, argv, argc, 3), http_signal_arg_(p, argv, argc, 4))
+}
+
+// http._abort(id, why): what an AbortSignal given to a request calls when it
+// is aborted (the request object's maker, http_helpers_, listens for it). The
+// callback runs once more, with res.ok false and res.error "aborted: why";
+// the request leaves the page's in-flight count at once.
+sae_http_abort(p: *Page, this_val: int, argv: int) -> int {
+    seal except arg_int_, arg_str_, http_abort_, own_, quickjs
+    ctx = p.ctx
+    argc = quickjs.arg_count(ctx, argv)
+    http_abort_(p, arg_int_(ctx, argv, argc, 0, 0), own_(arg_str_(ctx, argv, argc, 1)))
+    return 0
 }
 
 // http.request({ method, url, headers, body, contentType }, (res) => ...):
 // any method, request headers; res.headers holds the response's, lowercased.
 sae_http_request(p: *Page, this_val: int, argv: int) -> int {
-    seal except held_fn_, http_start_, js_get_, js_key_, js_keys_, js_length_, js_prop_str_, quickjs, sae_throw_type_error, strarr, `string`
+    seal except held_fn_, http_signal_of_, http_start_, js_get_, js_key_, js_keys_, js_length_, js_prop_str_, quickjs, sae_throw_type_error, strarr, `string`
     ctx = p.ctx
     argc = quickjs.arg_count(ctx, argv)
     if argc < 2 { return sae_throw_type_error(ctx, "http.request(options, fn)") }
     opt = quickjs.arg(ctx, argv, 0)
+    sig = http_signal_of_(p, opt)
     method = js_prop_str_(p, opt, "method", "GET")
     url = js_prop_str_(p, opt, "url", "")
     body = js_prop_str_(p, opt, "body", "")
@@ -4505,8 +4518,11 @@ sae_http_request(p: *Page, this_val: int, argv: int) -> int {
     }
     quickjs.release(ctx, hv)
     quickjs.release(ctx, opt)
-    if url == "" { return sae_throw_type_error(ctx, "http.request: options.url is missing") }
-    return http_start_(p, string.to_upper(method), url, body, ctype, hdrs, held_fn_(ctx, argv, argc, 1))
+    if url == "" {
+        if sig != 0 { quickjs.release(ctx, sig) }
+        return sae_throw_type_error(ctx, "http.request: options.url is missing")
+    }
+    return http_start_(p, string.to_upper(method), url, body, ctype, hdrs, held_fn_(ctx, argv, argc, 1), sig)
 }
 
 // --- the page API: fs and shell (app mode, within the app's grants) ---
@@ -5948,7 +5964,7 @@ esc_http_inflight_(p: *Page) -> int {
     while i < n {
         wv, _ = list.get(waits, i)
         w = wv as *HttpWait
-        if w.page == p as ptr && w.seq == p.seq { c = c + 1 }
+        if w.page == p as ptr && w.seq == p.seq && w.aborted == 0 { c = c + 1 }
         i = i + 1
     }
     return c
@@ -9715,6 +9731,8 @@ struct HttpJob {
     app: int         // 1 in app mode (the escape rules are the browser's)
     beyond: int      // 1 if the page seeks outgoing-http (and was granted it):
                      //   it may reach past its own origin
+    abort: int       // 1 for the answer an aborted signal gives (http_abort_):
+                     //   the one an aborted wait takes
 }
 
 // A request a page is waiting on: which page (by load), and its callback.
@@ -9723,6 +9741,8 @@ struct HttpWait {
     page: ptr
     seq: int
     ref: int         // the page's callback (a handle of its runtime)
+    aborted: int     // its signal aborted: only the abort's answer is taken, and
+                     //   it no longer counts as in flight
 }
 
 message HttpDone { job: ptr }
@@ -10000,9 +10020,12 @@ http_refusal_(nt: ptr, app: int, beyond: int, page_url: string, scopes: string, 
     return ""
 }
 
-http_start_(p: *Page, method: string, url_arg: string, body: string, ctype: string, headers: @keep ptr, ref: int) -> int {
+http_start_(p: *Page, method: string, url_arg: string, body: string, ctype: string, headers: @keep ptr, ref: int, signal: int) -> int {
     ctx = p.ctx
-    if ref == 0 { return sae_throw_type_error(ctx, "http: the last argument must be a function") }
+    if ref == 0 {
+        if signal != 0 { quickjs.release(ctx, signal) }
+        return sae_throw_type_error(ctx, "http: the callback must be a function")
+    }
     url = resolve_(p.url, url_arg)
     // A URL app.json capabilities.http does not cover is refused like any
     // other (res.ok false, below), and logged once. Only in an app; in the
@@ -10012,7 +10035,10 @@ http_start_(p: *Page, method: string, url_arg: string, body: string, ctype: stri
         if nwhy != "" { net_log_(nwhy) }
     }
     esc_log_mixed_(p, url)   // wave1/escape: mixed content, logged once here
-    if esc_http_inflight_(p) >= ESC_HTTP_INFLIGHT_MAX { return esc_http_refuse_(ctx, p, ref) }   // wave1/escape: the in-flight cap
+    if esc_http_inflight_(p) >= ESC_HTTP_INFLIGHT_MAX {   // wave1/escape: the in-flight cap
+        if signal != 0 { quickjs.release(ctx, signal) }
+        return esc_http_refuse_(ctx, p, ref)
+    }
     hb = p.browser as *Browser
     hj = hb.http_jobs
     hj.ids = hj.ids + 1
@@ -10034,15 +10060,22 @@ http_start_(p: *Page, method: string, url_arg: string, body: string, ctype: stri
     j.beyond = 1
     if string.contains(p.absent, ",outgoing-http,") == 1 { j.beyond = 0 }
     j.refused_hop = 0
-    j.err = http_refusal_(j.net, j.app, j.beyond, p.url, p.http_scopes, method, url)
-    // A page that seeks nothing past its origin, refused: logged once (the
-    // escape corpus's rule), as a refused hop is.
-    if j.err != "" && j.beyond == 0 { j.refused_hop = 1 }
+    j.abort = 0
+    // A signal already aborted: nothing is sent, and the answer says why.
+    if signal != 0 && js_prop_bool_(p, signal, "aborted", 0) == 1 {
+        j.err = own_("aborted: ${js_prop_str_(p, signal, "reason", "")}")
+    } else {
+        j.err = http_refusal_(j.net, j.app, j.beyond, p.url, p.http_scopes, method, url)
+        // A page that seeks nothing past its origin, refused: logged once (the
+        // escape corpus's rule), as a refused hop is.
+        if j.err != "" && j.beyond == 0 { j.refused_hop = 1 }
+    }
     w = heap.new(HttpWait)
     w.id = j.id
     w.page = p as ptr
     w.seq = p.seq
     w.ref = ref
+    w.aborted = 0
     list.add(hj.waits, w as ptr)
     j.inbox = http_inbox_(hj)
     if j.err != "" {
@@ -10053,12 +10086,19 @@ http_start_(p: *Page, method: string, url_arg: string, body: string, ctype: stri
         http_run_(j as ptr)
     }
     if hj.timer == 0 { hj.timer = ui.timer(20, || { http_poll_(hb) }) }
-    // The request object: { id, cancel() }.
-    if http_helpers_(ctx, p) == 0 { return rethrow_(ctx) }
+    // The request object: { id, cancel() }, listening to the signal.
+    if http_helpers_(ctx, p) == 0 {
+        if signal != 0 { quickjs.release(ctx, signal) }
+        return rethrow_(ctx)
+    }
     args = quickjs.new_array(ctx)
     idh = quickjs.new_int(ctx, j.id)
     _s = js_set_index_(p, args, 0, idh)
     quickjs.release(ctx, idh)
+    if signal != 0 {
+        _s2 = js_set_index_(p, args, 1, signal)
+        quickjs.release(ctx, signal)
+    }
     r, err = js_call_(p, p.http_req, 0, args)
     quickjs.release(ctx, args)
     if err != "" { return rethrow_(ctx) }
@@ -10072,7 +10112,7 @@ http_start_(p: *Page, method: string, url_arg: string, body: string, ctype: stri
 http_helpers_(ctx: ptr, p: *Page) -> int {
     if p.http_res != 0 { return 1 }
     rs = "(function (ok, status, text, error, raw, body) { var h = {}; var ls = raw.split(/\\r?\\n/); for (var i = 1; i < ls.length; i++) { var c = ls[i].indexOf(':'); if (c > 0) h[ls[i].slice(0, c).trim().toLowerCase()] = ls[i].slice(c + 1).trim(); } return { ok: ok, status: status, text: text, error: error, headers: h, json: function () { return JSON.parse(this.text); }, bytes: function () { return body; } }; })"
-    qs = "(function (id) { return { id: id, cancel: function () { http.cancel(id); } }; })"
+    qs = "(function (id, signal) { if (signal && !signal.aborted && typeof signal.addEventListener === 'function') signal.addEventListener('abort', function () { http._abort(id, String(signal.reason)); }, { once: true }); return { id: id, cancel: function () { http.cancel(id); } }; })"
     rf, e1 = js_eval_(p, rs, "sae:http")
     if e1 != "" { return 0 }
     p.http_res = rf
@@ -10093,6 +10133,71 @@ http_cancel_(p: *Page, id: int) {
         if w.id == id && w.page == p as ptr {
             list.list_remove(waits, i)
             heap.free(w)
+            return
+        }
+        i = i + 1
+    }
+}
+
+// The signal of a request's options (an object, else none): a handle the
+// caller hands on to http_start_, or 0.
+http_signal_of_(p: *Page, opt: int) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    ctx = p.ctx
+    if quickjs.type_of(ctx, opt) != "object" { return 0 }
+    sv, err = js_get_(p, opt, "signal")
+    if err != "" { return 0 }
+    if quickjs.type_of(ctx, sv) != "object" || js_nothing_(p, sv) == 1 {
+        quickjs.release(ctx, sv)
+        return 0
+    }
+    return sv
+}
+
+// The signal of argument i, an options object ({ signal }), or 0.
+http_signal_arg_(p: *Page, argv: int, argc: int, i: int) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    if i >= argc { return 0 }
+    ctx = p.ctx
+    o = quickjs.arg(ctx, argv, i)
+    sig = http_signal_of_(p, o)
+    quickjs.release(ctx, o)
+    return sig
+}
+
+// A request whose signal was aborted: its wait takes only the abort's answer,
+// which comes the way every answer does (later, on the UI thread), and it
+// leaves the page's in-flight count now. A request already answered, or
+// cancelled, has no wait: nothing happens.
+http_abort_(p: *Page, id: int, why: string) {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    hj = (p.browser as *Browser).http_jobs
+    waits = hj.waits
+    n = list.size(waits)
+    i = 0
+    while i < n {
+        wv, _ = list.get(waits, i)
+        w = wv as *HttpWait
+        if w.id == id && w.page == p as ptr && w.aborted == 0 {
+            w.aborted = 1
+            j = heap.new(HttpJob)
+            j.id = id
+            j.method = ""
+            j.url = ""
+            j.body = ""
+            j.ctype = ""
+            j.headers = null
+            j.page_url = ""
+            j.scopes = ""
+            j.status = 0
+            j.resp = ""
+            j.resp_headers = ""
+            j.err = own_("aborted: ${why}")
+            j.refused_hop = 0
+            j.abort = 1
+            j.inbox = http_inbox_(hj)
+            ib = j.inbox
+            ib ! HttpDone { job: j as ptr }
             return
         }
         i = i + 1
@@ -10133,6 +10238,11 @@ http_deliver_(b: *Browser, j: *HttpJob) {
         wv, _ = list.get(waits, i)
         w = wv as *HttpWait
         if w.id == j.id {
+            if w.aborted == 1 && j.abort == 0 {
+                // The request's own answer, after its signal aborted it.
+                heap.free(j)
+                return
+            }
             list.list_remove(waits, i)
             cur = b.page
             if cur != null && cur == w.page && (cur as *Page).seq == w.seq {
@@ -10983,7 +11093,7 @@ const V_EACH_NAME = 2 // in a space_each: the name of the object it is set on (s
 // http.fetch(url or options): the same request as a promise of the same
 // response object, for `await`. It runs on the same actors; the promise
 // resolves where a callback would have run.
-const HTTP_FETCH_JS = "http.fetch = function (o) { return new Promise(function (resolve) { if (typeof o === 'string') http.get(o, resolve); else http.request(o, resolve); }); };"
+const HTTP_FETCH_JS = "http.fetch = function (o, init) { return new Promise(function (resolve) { if (typeof o === 'string') http.get(o, resolve, init); else http.request(init && init.signal && o && !o.signal ? Object.assign({}, o, { signal: init.signal }) : o, resolve); }); };"
 
 // The JavaScript that takes each hidden __sae_* object of a wrapped namespace,
 // makes the object the page sees out of it and deletes it, so a page has only
@@ -11307,6 +11417,15 @@ provided_global(_ctx: @keep ptr, g: *Gate, name: string, arity: int) -> ptr {
     gate_close_space_(g)
     if g.mode == G_REGISTER { return g.en }
     return gate_begin_(g, "provided_global", name, arity)
+}
+
+// A global class that the prelude's JavaScript provides (AbortController,
+// TextDecoder): nothing is registered, but the page sees it, a constructor of
+// `arity`; its TypeScript (signature) is the class's body.
+provided_class(_ctx: @keep ptr, g: *Gate, name: string, arity: int) -> ptr {
+    gate_close_space_(g)
+    if g.mode == G_REGISTER { return g.en }
+    return gate_begin_(g, "provided_class", name, arity)
 }
 
 // A builtin's member the page API replaces: global[name] calls f (Date.now).
@@ -12706,20 +12825,22 @@ gate_spec_(g: *Gate) {
     // is what "seeks outgoing-http" asks for, held per request
     // (http_refusal_), so the space names the seek but is always on.
     space(g, "http", WHEN_ALWAYS, "outgoing-http") {
-        reach("http_cancel_, http_start_, strarr")
-        api("get", sae_http_get, 2) {
+        reach("http_abort_, http_cancel_, http_signal_arg_, http_signal_of_, http_start_, strarr")
+        api("get", sae_http_get, 3) {
             arg("url", T_STR)
             arg_ts("fn", "(res: sae.HttpResponse) => void")
+            opt_ts("init", "sae.HttpInit")
             gives_ts("sae.HttpRequest")
-            doc("GETs url on an actor; fn(res) runs on the UI thread. Where a page may reach is the kernel's decision: refused, res.ok is false and res.error says why.")
+            doc("GETs url on an actor; fn(res) runs on the UI thread. Where a page may reach is the kernel's decision: refused, res.ok is false and res.error says why. init.signal, an AbortSignal, aborts it: fn(res) once, res.ok false, res.error \"aborted: <reason>\" (already aborted: nothing is sent).")
         }
-        api("post", sae_http_post, 4) {
+        api("post", sae_http_post, 5) {
             arg("url", T_STR)
             arg("body", T_STR)
             arg("contentType", T_STR)
             arg_ts("fn", "(res: sae.HttpResponse) => void")
+            opt_ts("init", "sae.HttpInit")
             gives_ts("sae.HttpRequest")
-            doc("POSTs body as contentType; fn(res) runs on the UI thread.")
+            doc("POSTs body as contentType; fn(res) runs on the UI thread. init.signal aborts it, as for get.")
         }
         api("cancel", sae_http_cancel, 1) {
             arg("id", T_INT)
@@ -12729,12 +12850,19 @@ gate_spec_(g: *Gate) {
             arg_ts("options", "sae.HttpOptions")
             arg_ts("fn", "(res: sae.HttpResponse) => void")
             gives_ts("sae.HttpRequest")
-            doc("A request of any method, with headers; res.headers holds the answer's, with lowercased names.")
+            doc("A request of any method, with headers; res.headers holds the answer's, with lowercased names. options.signal aborts it, as for get.")
         }
-        provided("fetch", 1) {
+        api("_abort", sae_http_abort, 2) {
+            arg("id", T_INT)
+            arg("why", T_STR)
+            internal()
+            doc("What a request's AbortSignal calls when it aborts: the callback once more, res.ok false, res.error \"aborted: why\".")
+        }
+        provided("fetch", 2) {
             arg_ts("urlOrOptions", "string | sae.HttpOptions")
+            opt_ts("init", "sae.HttpInit")
             gives_ts("Promise<sae.HttpResponse>")
-            doc("The same request as a promise of the same response object, refused the same way (res.ok false, never a rejection).")
+            doc("The same request as a promise of the same response object, refused the same way (res.ok false, never a rejection); aborted by init.signal (or options.signal) the same way too.")
         }
         js_wrapper("sae:http", HTTP_FETCH_JS)
     }
@@ -13044,6 +13172,24 @@ gate_spec_(g: *Gate) {
         arg("fn", T_FN)
         signature("<T>(fn: () => T): T")
         doc("As ui.batch: the observers of every state fn sets run once, at the end.")
+    }
+    // The web's small standard objects (src/sae_prelude.js): every page's,
+    // with no seek; http takes a signal (sae.HttpInit, options.signal).
+    provided_class(g, "AbortController", 0) {
+        signature("{\n  constructor();\n  readonly signal: AbortSignal;\n  abort(reason?: any): void;\n}")
+        doc("Makes an AbortSignal and aborts it: http.get, post, request and fetch take the signal.")
+    }
+    provided_class(g, "AbortSignal", 0) {
+        signature("{\n  private constructor();\n  readonly aborted: boolean;\n  readonly reason: any;\n  onabort: ((ev: { type: \"abort\"; target: AbortSignal }) => void) | null;\n  throwIfAborted(): void;\n  addEventListener(type: \"abort\", fn: ((ev: { type: \"abort\"; target: AbortSignal }) => void) | { handleEvent(ev: { type: \"abort\"; target: AbortSignal }): void }, options?: boolean | { once?: boolean; capture?: boolean; signal?: AbortSignal }): void;\n  removeEventListener(type: \"abort\", fn: any, options?: boolean | { capture?: boolean }): void;\n  dispatchEvent(ev: { type: string }): boolean;\n  static abort(reason?: any): AbortSignal;\n  static timeout(ms: number): AbortSignal;\n  static any(signals: Iterable<AbortSignal>): AbortSignal;\n}")
+        doc("Whether, and why, an operation was aborted: from an AbortController, or AbortSignal.abort, timeout (a DOMException TimeoutError after ms) or any.")
+    }
+    provided_class(g, "TextDecoder", 0) {
+        signature("{\n  constructor(label?: string, options?: { fatal?: boolean; ignoreBOM?: boolean });\n  readonly encoding: \"utf-8\";\n  readonly fatal: boolean;\n  readonly ignoreBOM: boolean;\n  decode(input?: ArrayBuffer | ArrayBufferView, options?: { stream?: boolean }): string;\n}")
+        doc("UTF-8 bytes as text, as the WHATWG Encoding standard decodes them: U+FFFD for each malformed sequence (fatal: a TypeError instead). UTF-8 only; another label is a RangeError.")
+    }
+    provided_class(g, "TextEncoder", 0) {
+        signature("{\n  constructor();\n  readonly encoding: \"utf-8\";\n  encode(input?: string): Uint8Array;\n  encodeInto(source: string, destination: Uint8Array): { read: number; written: number };\n}")
+        doc("Text as UTF-8 bytes, a lone surrogate as U+FFFD.")
     }
     // gfx: 3D scenes a page describes and ae3d draws (docs/gpu-pages.md): a
     // batch a frame in ae3d.batch's layout, as three.js's AeRenderer writes it.

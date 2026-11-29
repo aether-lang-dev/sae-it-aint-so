@@ -104,7 +104,8 @@ just-native)
     host=${SAE_NATIVES_HOST:-$ROOT/target/hosts/natives_demo/target/build/bin/sae}
     if [ -z "${SAE_NATIVES_HOST:-}" ]; then
         # the app's own sae, built from this tree: again when a source is newer
-        if [ ! -x "$host" ] || [ -n "$(find "$ROOT/src" "$ROOT/services" "$ROOT/natives" "$ROOT/aevg" -name '*.ae' -newer "$host" -print -quit)" ]; then
+        # (the prelude too: src/sae_prelude.js, embedded as src/sae_prelude.c)
+        if [ ! -x "$host" ] || [ -n "$(find "$ROOT/src" "$ROOT/services" "$ROOT/natives" "$ROOT/aevg" \( -name '*.ae' -o -name '*.c' -o -name '*.js' \) -newer "$host" -print -quit)" ]; then
             "$ROOT/tools/saehost.sh" "$ROOT/tests/apps/natives" > "$ROOT/target/gate/natives-host.log" 2>&1 || { echo "dump.sh: tools/saehost.sh failed (target/gate/natives-host.log)" >&2; exit 1; }
         fi
     fi

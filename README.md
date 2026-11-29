@@ -241,6 +241,22 @@ dropped.
 takes any method and request headers; `res.headers` holds the response's,
 with lowercased names.
 
+Each takes an `AbortSignal`, the web's way to cancel (every page has
+`AbortController` and `AbortSignal`, and `TextDecoder` and `TextEncoder` for
+UTF-8, with no seek: docs/page-services.md):
+
+```ts
+const c = new AbortController();
+http.get("/api/items", (res) => { ... }, { signal: c.signal });   // post: the same, last
+http.request({ url: "/api/items", signal: c.signal }, (res) => { ... });
+const res = await http.fetch("/api/items", { signal: AbortSignal.timeout(5000) });
+c.abort();      // the callback runs once: res.ok false, res.error "aborted: AbortError: ..."
+```
+
+A signal already aborted sends nothing; one aborted in flight gives the
+callback its answer at once, and the request leaves the page's in-flight
+count (unlike `cancel()`, after which the callback never runs).
+
 Where a page may reach is the kernel's decision, behind each function's seal: in
 the browser, the page's own origin, and any other origin that consents to
 that page with a `Sae-Allow-Origin` header on its answer (the CORS-alike,
@@ -455,9 +471,9 @@ A page says at its top which privileges it seeks, one per line:
 "seeks control-bus";        // unlocks bus: other programs drive the app (app.json's controlBus, --control-bus)
 ```
 
-`ui`, `vg`, `http` (its own origin), `storage`, `browserContext` and the
-timer globals (`setTimeout` and friends, page-scoped, so never sought)
-every page has; an object it does not seek it does not have, by any route
+`ui`, `vg`, `http` (its own origin), `storage`, `browserContext`, the
+timer globals (`setTimeout` and friends, page-scoped, so never sought) and
+`AbortController`, `AbortSignal`, `TextDecoder` and `TextEncoder` every page has; an object it does not seek it does not have, by any route
 (`tests/spec_globals.ae` holds the whole global surface to a list, in both
 modes). A page that
 names `fs` or `shell` without seeking it is refused when it is read

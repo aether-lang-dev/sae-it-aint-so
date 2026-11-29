@@ -39,6 +39,7 @@ Steps 1 to 7 are in `src/sae_host.ae` (from the "the gate" banner to `gate_spec_
 | `raw_space(g, name, cond, seek) { ... }` | spec | the hidden `__sae_*` object that a wrapper takes and deletes: registered like a space, its entries kind `raw` (checked for arity, never part of what the page is held to; the dump holds that the page has no `__sae_*` global left) |
 | `provided_space(g, name, cond, seek) { ... }` | spec | the namespace the wrapper makes (`documents`): no object of its own, only `provided` members. `api` in one is refused |
 | `provided_global(g, name, arity) { ... }` | spec | a bare global the prelude provides (`state`) |
+| `provided_class(g, name, arity) { signature("{ ... }") }` | spec | a global class the prelude provides (`AbortController`, `TextDecoder`): `declare class` in sae.d.ts, its body the signature |
 | `provided(name, arity) { ... }`, `provided_value(name, type)` | space | a member that the prelude's JavaScript, or a wrapper, provides: nothing is registered, but the page sees it, so it is described and held to the live page. Replaces the design's `surface`, whose name aether-ui's `ui` module already has (as it has `wrap`) |
 | `js_wrapper(name, source)` | space | evaluates `source` in the page's runtime once the space's functions are registered (`http.fetch`); nothing when the space is off or describing. Replaces the design's `wrap` |
 | `arg`, `opt`, `rest` | entry | a required argument, one that may be left out, the rest parameter (past the arity, not counted) |

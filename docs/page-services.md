@@ -125,6 +125,24 @@ grant. The AeVG surface (roadmap 4) added no global: its verbs
 (`vg.ellipse`, `vg.defs`, `vg.bind_fill`, `vg.items`, `vg.animate`, ...) are
 members of `vg`, and its scene record goes with the page.
 
+The web's small standard objects added four globals, on the list too:
+`AbortController AbortSignal TextDecoder TextEncoder` (src/sae_prelude.js,
+JavaScript all the way down, each page's own). An `AbortSignal` has
+`aborted`, `reason`, `throwIfAborted()`, `abort` listeners and `onabort`,
+and `AbortSignal.abort`, `timeout` (on the page's timer queue) and `any`;
+the reasons are `DOMException`s, `AbortError` and `TimeoutError`.
+`TextDecoder` is UTF-8 only (its labels; another is a `RangeError`) and
+decodes as the WHATWG Encoding standard does: U+FFFD for each malformed
+sequence, overlongs and surrogates included, or a `TypeError` with `fatal`;
+a leading BOM dropped unless `ignoreBOM`; `stream: true` keeps a sequence
+cut between chunks. `TextEncoder` has `encode` and `encodeInto`, a lone
+surrogate as U+FFFD. `http` takes a signal (`http.get(url, fn, { signal })`,
+`http.post(..., fn, { signal })`, `http.request({ ..., signal }, fn)`,
+`http.fetch(url, { signal })`): aborted before it is sent, nothing is sent;
+aborted in flight, the callback runs once, `res.ok` false and `res.error`
+`"aborted: <reason>"`, and the request leaves the page's in-flight count.
+`tests/spec_webapis.ae` (site/webapis.ts) holds each.
+
 **From sae on every page:** `http` to the page's own origin (an app's
 pages have none). **Only when sought and granted:** `http` past it
 (browser: other origins with their consent, the CORS-alike; app:
