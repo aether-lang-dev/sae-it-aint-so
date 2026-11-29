@@ -7,8 +7,10 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 2, aether-lang-dev/ae3d#1109: lights, vertex
-colours and three.js's MeshStandardMaterial beside its MeshNormalMaterial;
+`ae3d.batch` layout (version 3, aether-lang-dev/ae3d#1110: textures, sent as
+image files the GPU helper decodes (ae3d.picture: PNG, JPEG, GIF, TGA, BMP),
+colour maps and three.js's MeshBasicMaterial; version 2, #1109, added lights,
+vertex colours and the MeshStandardMaterial beside the MeshNormalMaterial;
 version 1 was #1102), which three.js's
 `AeRenderer` writes (aether-lang-dev/three.js, branch `sae-port`,
 `PORT.md`). sae checks it whole, holds it to the page's budgets and frees it
@@ -35,7 +37,9 @@ process, and a GPU or driver crash ends the pages' 3D, not the browser.
 | The pages' scenes | `src/sae_host.ae`, wave1/gfx | Which scene the helper draws, what is queued for it, its pictures into each `gfx.view`, timeouts, teardown |
 
 `gfx/build.sh` points `gfx/ae3d` (a symlink, not committed) at an ae3d
-checkout: `../ae3d`, or `AE3D_DIR` (the #1109 worktree until that merges).
+checkout: `../ae3d`, or `AE3D_DIR` (the #1110 branch until that merges).
+A texture's file is decoded in the helper, not in sae: an image a page
+sends is parsed inside the contained GPU process, beside the meshes.
 sae finds the helper beside itself, or at `SAE_GFX_PROGRAM`.
 
 ### The protocol (version 1)

@@ -7433,15 +7433,17 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 2
+const GFX_VERSION = 3
 const GFX_HEADER_WORDS = 40
 const GFX_LIGHT_WORDS = 8
 const GFX_LIGHTS_MAX = 8           // a batch's, 4 of them directional at most
 const GFX_DIRECTIONAL_MAX = 4
-const GFX_DRAW_WORDS = 28
-const GFX_MATERIALS = 2            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial without maps
+const GFX_DRAW_WORDS = 35
+const GFX_MATERIALS = 3            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial
+const GFX_NORMAL = 1
+const GFX_TEXTURES_MAX = 64        // a scene's live textures
+const GFX_TEXTURE_SRGB = 1         // a texture's flag: its colours are sRGB
 const GFX_FLAGS = 3                // 1: both sides, 2: the mesh's colours
-const GFX_STANDARD = 2
 const GFX_MESH_COLOURS = 2         // a draw's flag: its mesh's colours
 const GFX_COLOURS = 1              // a mesh's attribute: it has colours
 
@@ -7450,6 +7452,7 @@ struct GfxScene {
     w: int
     h: int
     meshes: ptr      // std.list of *GfxMesh
+    textures: ptr    // std.list of its live textures' ids, as boxed longs (GfxTexture)
     frame: long      // the page's count, from its last batch
     draws: int       // in its last batch
     batches: int
@@ -7467,6 +7470,10 @@ struct GfxScene {
     pic_frame: long  // the batch frame the last picture shows
     draw_ms: int     // the helper's time for it
     round_ms: int    // from the ask sent to the picture shown
+}
+
+struct GfxTexture {
+    id: long
 }
 
 struct GfxMesh {
@@ -7498,6 +7505,13 @@ gfx_scene_drop_(s: *GfxScene) {
         i = i - 1
     }
     list.free(s.meshes)
+    i = list.size(s.textures) - 1
+    while i >= 0 {
+        tv, _ = list.get(s.textures, i)
+        heap.free(tv as *GfxTexture)
+        i = i - 1
+    }
+    list.free(s.textures)
     heap.free(s)
 }
 
@@ -7601,6 +7615,46 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
     }
     if directional > GFX_DIRECTIONAL_MAX { return "gfx.submit: ${directional} directional lights, over the ${GFX_DIRECTIONAL_MAX} limit" }
     at = at + (lights as int) * GFX_LIGHT_WORDS
+    // The textures: image files the GPU helper decodes (ae3d.picture), each
+    // an id, its bytes and its flags, then the ids freed.
+    if at + 1 > words { return "gfx.submit: the batch ends before its textures" }
+    tsent = gfx_w_(b, at) as int
+    at = at + 1
+    tsent_at = at
+    tlive = list.size(s.textures)
+    k = 0
+    while k < tsent {
+        if at + 3 > words { return "gfx.submit: texture ${k} runs past the end" }
+        tid = gfx_w_(b, at)
+        tn = gfx_w_(b, at + 1)
+        if tid == 0 { return "gfx.submit: texture ${k} has id 0" }
+        if tn == 0 || tn > (GFX_BATCH_MAX as long) { return "gfx.submit: texture ${tid} has ${tn} bytes" }
+        if gfx_w_(b, at + 2) > (GFX_TEXTURE_SRGB as long) { return "gfx.submit: texture ${tid}'s flags ${gfx_w_(b, at + 2)}" }
+        if (at as long) + 3 + (tn + 3) / 4 > (words as long) { return "gfx.submit: texture ${tid} runs past the end" }
+        j = tsent_at
+        q = 0
+        while q < k {
+            if gfx_w_(b, j) == tid { return "gfx.submit: texture ${tid} sent twice" }
+            j = j + 3 + ((gfx_w_(b, j + 1) + 3) / 4) as int
+            q = q + 1
+        }
+        if gfx_texture_at_(s, tid) < 0 { tlive = tlive + 1 }
+        at = at + 3 + ((tn + 3) / 4) as int
+        k = k + 1
+    }
+    if at + 1 > words { return "gfx.submit: the batch ends before its texture frees" }
+    tfreed = gfx_w_(b, at) as int
+    at = at + 1
+    tfreed_at = at
+    if (at as long) + (tfreed as long) + 1 > (words as long) { return "gfx.submit: its texture frees run past the end" }
+    k = 0
+    while k < tfreed {
+        if gfx_texture_at_(s, gfx_w_(b, at + k)) < 0 { return "gfx.submit: it frees texture ${gfx_w_(b, at + k)}, which the scene has not" }
+        tlive = tlive - 1
+        k = k + 1
+    }
+    at = at + tfreed
+    if tlive > GFX_TEXTURES_MAX { return "gfx.submit: the scene would hold ${tlive} textures, over the ${GFX_TEXTURES_MAX} limit" }
     sent = gfx_w_(b, at) as int
     at = at + 1
     sent_at = at
@@ -7696,12 +7750,45 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         flags = gfx_w_(b, d + 2)
         if flags > (GFX_FLAGS as long) { return "gfx.submit: draw ${k}'s flags ${flags}" }
         if (flags & (GFX_MESH_COLOURS as long)) != 0 {
-            if material != (GFX_STANDARD as long) { return "gfx.submit: draw ${k} asks for its mesh's colours, which its material does not take" }
+            if material == (GFX_NORMAL as long) { return "gfx.submit: draw ${k} asks for its mesh's colours, which its material does not take" }
             if !coloured { return "gfx.submit: draw ${k} asks for mesh ${id}'s colours, which it has none of" }
+        }
+        map = gfx_w_(b, d + 28)
+        if map != 0 {
+            if material == (GFX_NORMAL as long) { return "gfx.submit: draw ${k} has a map, which its material does not take" }
+            if coloured { return "gfx.submit: draw ${k} asks mesh ${id} for a map's uv, which its colours take" }
+            mapped = false
+            j = tsent_at
+            q = 0
+            while q < tsent && !mapped {
+                if gfx_w_(b, j) == map { mapped = true }
+                j = j + 3 + ((gfx_w_(b, j + 1) + 3) / 4) as int
+                q = q + 1
+            }
+            if !mapped && gfx_texture_at_(s, map) >= 0 {
+                mapped = true
+                q = 0
+                while q < tfreed {
+                    if gfx_w_(b, tfreed_at + q) == map { mapped = false }
+                    q = q + 1
+                }
+            }
+            if !mapped { return "gfx.submit: draw ${k} names texture ${map}, which the scene has not" }
         }
         k = k + 1
     }
     return ""
+}
+
+// Where texture `id` is in the scene's live textures, or -1.
+gfx_texture_at_(s: *GfxScene, id: long) -> int {
+    k = 0
+    while k < list.size(s.textures) {
+        tv, _ = list.get(s.textures, k)
+        if (tv as *GfxTexture).id == id { return k }
+        k = k + 1
+    }
+    return 0 - 1
 }
 
 // A batch gfx_refusal_ passed, taken: its meshes kept (a mesh sent again
@@ -7710,6 +7797,30 @@ gfx_take_(s: *GfxScene, b: ptr, n: int) {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     at = GFX_HEADER_WORDS
     at = at + 1 + (gfx_w_(b, at) as int) * GFX_LIGHT_WORDS
+    tsent = gfx_w_(b, at) as int
+    at = at + 1
+    k = 0
+    while k < tsent {
+        tid = gfx_w_(b, at)
+        if gfx_texture_at_(s, tid) < 0 {
+            t = heap.new(GfxTexture)
+            t.id = tid
+            list.add(s.textures, t as ptr)
+        }
+        at = at + 3 + ((gfx_w_(b, at + 1) + 3) / 4) as int
+        k = k + 1
+    }
+    tfreed = gfx_w_(b, at) as int
+    at = at + 1
+    k = 0
+    while k < tfreed {
+        tk = gfx_texture_at_(s, gfx_w_(b, at + k))
+        tv, _ = list.get(s.textures, tk)
+        heap.free(tv as *GfxTexture)
+        list.list_remove(s.textures, tk)
+        k = k + 1
+    }
+    at = at + tfreed
     sent = gfx_w_(b, at) as int
     at = at + 1
     k = 0
@@ -7765,6 +7876,7 @@ sae_gfx_scene(p: *Page, this_val: int, argv: int) -> int {
     s.w = w
     s.h = h
     s.meshes = list.new()
+    s.textures = list.new()
     list.add(p.gfx, s as ptr)
     gfx_live_(p.browser as *Browser, s)
     return quickjs.new_int(ctx, s.handle)

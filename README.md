@@ -879,14 +879,16 @@ gfx.free(scene);                               // its view goes blank, its pixel
 ```
 
 A page describes its 3D frame in one buffer a frame, in ae3d's
-`ae3d.batch` layout (version 2: the eye's view and lens, the lights, each
-draw's world matrix and material, the meshes new or changed since with their
-vertex colours if they have them; aether-lang-dev/ae3d#1109, version 1 was #1102);
+`ae3d.batch` layout (version 3: the eye's view and lens, the lights, the
+textures new since as image files the GPU helper decodes, each draw's world
+matrix, material and map, the meshes new or changed since with their vertex
+colours if they have them; aether-lang-dev/ae3d#1110, version 2 was #1109,
+version 1 #1102);
 no shader text, path or GPU handle comes from the page (`docs/gpu-pages.md`).
 three.js's `AeRenderer` (aether-lang-dev/three.js, branch `sae-port`) writes
 it, so a three.js page runs as it is. The host checks the whole batch and
 holds it to the page's budgets (256 meshes and a million vertices over its
-scenes, 4096 draws and 16 MB a batch), else a `TypeError` that says why,
+scenes, 64 textures a scene, 4096 draws and 16 MB a batch), else a `TypeError` that says why,
 with nothing changed.
 
 sae does not link ae3d. **sae-gfx** (`gfx/`, built by `gfx/build.sh` beside
