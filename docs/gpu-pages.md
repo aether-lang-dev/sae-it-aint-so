@@ -46,7 +46,7 @@ process, and a GPU or driver crash ends the pages' 3D, not the browser.
 | The pages' scenes | `src/sae_host.ae`, wave1/gfx | Which scene the helper draws, what is queued for it, its pictures into each `gfx.view`, timeouts, teardown |
 
 `gfx/build.sh` points `gfx/ae3d` (a symlink, not committed) at an ae3d
-checkout: `../ae3d`, or `AE3D_DIR` (the #1110 branch until that merges).
+checkout: `../ae3d` (ae3d main has all of it since #1111 merged), or `AE3D_DIR`.
 A texture's file is decoded in the helper, not in sae: an image a page
 sends is parsed inside the contained GPU process, beside the meshes.
 sae finds the helper beside itself, or at `SAE_GFX_PROGRAM`.
