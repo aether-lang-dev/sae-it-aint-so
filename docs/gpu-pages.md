@@ -7,7 +7,10 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 3, aether-lang-dev/ae3d#1110: textures, sent as
+`ae3d.batch` layout (version 4: point lights, their shadows each a cube
+of six faces in one map, three.js's MeshPhongMaterial, alpha maps and
+alpha tests (in the shadow maps too), and textures magnified to the
+nearest texel, its draws grown to 46 words; version 3, aether-lang-dev/ae3d#1110: textures, sent as
 image files the GPU helper decodes (ae3d.picture: PNG, JPEG, GIF, TGA, BMP),
 colour maps and three.js's MeshBasicMaterial; then, its header grown to 48
 words and its lights to 44, three.js's MeshLambertMaterial, hemisphere and

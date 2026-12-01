@@ -7457,23 +7457,24 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 3
+const GFX_VERSION = 4
 const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far
 const GFX_LIGHT_WORDS = 44
-const GFX_LIGHTS_MAX = 8           // a batch's: 4 directional, 2 spot and 1 hemisphere at most,
+const GFX_LIGHTS_MAX = 8           // a batch's: 4 directional, 2 spot, 2 point and 1 hemisphere at most,
 const GFX_DIRECTIONAL_MAX = 4      //   2 of them casting shadows or projecting maps
 const GFX_SPOT_MAX = 2
+const GFX_POINT_MAX = 2
 const GFX_HEMISPHERE_MAX = 1
 const GFX_SLOTS_MAX = 2
 const GFX_SHADOW_SIDE_MAX = 4096   // a shadow map's width and height
-const GFX_DRAW_WORDS = 35
-const GFX_MATERIALS = 5            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
-                                   //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial)
+const GFX_DRAW_WORDS = 46
+const GFX_MATERIALS = 6            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
+                                   //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial), 6: its MeshPhongMaterial
 const GFX_SKY = 5
 const GFX_BASIC = 3
 const GFX_NORMAL = 1
 const GFX_TEXTURES_MAX = 64        // a scene's live textures
-const GFX_TEXTURE_FLAGS = 3        // a texture's flags: 1 its colours are sRGB, 2 read without mipmaps
+const GFX_TEXTURE_FLAGS = 7        // a texture's flags: 1 its colours are sRGB, 2 read without mipmaps, 4 magnified to the nearest texel
 const GFX_FLAGS = 127              // 1 both sides, 2 the mesh's colours, 4 its back side only, 8 casts shadows,
                                    //   16 receives them, 32 not tone mapped, 64 not fogged
 const GFX_MESH_COLOURS = 2         // a draw's flag: its mesh's colours
@@ -7642,6 +7643,7 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
     lights_at = at
     directional = 0
     spots = 0
+    points = 0
     hemis = 0
     slots = 0
     k = 0
@@ -7654,11 +7656,13 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
             hemis = hemis + 1
         } else if kind == 4 {
             spots = spots + 1
+        } else if kind == 5 {
+            points = points + 1
         } else if kind != 1 {
             return "gfx.submit: light ${k}'s kind ${kind} is not one there is"
         }
         shadow = gfx_w_(b, l + 18)
-        if shadow > 1 || (shadow == 1 && kind != 2 && kind != 4) { return "gfx.submit: light ${k} of kind ${kind} cannot cast a shadow" }
+        if shadow > 1 || (shadow == 1 && kind != 2 && kind != 4 && kind != 5) { return "gfx.submit: light ${k} of kind ${kind} cannot cast a shadow" }
         if gfx_w_(b, l + 17) != 0 && kind != 4 { return "gfx.submit: light ${k} has a map, which only a spot light takes" }
         if shadow == 1 {
             mw = gfx_w_(b, l + 23)
@@ -7666,12 +7670,17 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
             if mw < 1 || mh < 1 || mw > (GFX_SHADOW_SIDE_MAX as long) || mh > (GFX_SHADOW_SIDE_MAX as long) {
                 return "gfx.submit: light ${k}'s shadow map is ${mw} by ${mh}, not 1 to ${GFX_SHADOW_SIDE_MAX} a side"
             }
+            // A point light's six cube faces share one map, three across and two down.
+            if kind == 5 && (mw != mh || mw * 3 > (GFX_SHADOW_SIDE_MAX as long)) {
+                return "gfx.submit: point light ${k}'s shadow map faces are ${mw} by ${mh}, not square and at most ${GFX_SHADOW_SIDE_MAX / 3} a side"
+            }
         }
         if shadow == 1 || gfx_w_(b, l + 17) != 0 { slots = slots + 1 }
         k = k + 1
     }
     if directional > GFX_DIRECTIONAL_MAX { return "gfx.submit: ${directional} directional lights, over the ${GFX_DIRECTIONAL_MAX} limit" }
     if spots > GFX_SPOT_MAX { return "gfx.submit: ${spots} spot lights, over the ${GFX_SPOT_MAX} limit" }
+    if points > GFX_POINT_MAX { return "gfx.submit: ${points} point lights, over the ${GFX_POINT_MAX} limit" }
     if hemis > GFX_HEMISPHERE_MAX { return "gfx.submit: ${hemis} hemisphere lights, over the ${GFX_HEMISPHERE_MAX} limit" }
     if slots > GFX_SLOTS_MAX { return "gfx.submit: ${slots} lights cast shadows or project maps, over the ${GFX_SLOTS_MAX} limit" }
     at = at + (lights as int) * GFX_LIGHT_WORDS
@@ -7854,6 +7863,12 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
                 }
             }
             if !mapped { return "gfx.submit: draw ${k} names texture ${map}, which the scene has not" }
+        }
+        amap = gfx_w_(b, d + 38)
+        if amap != 0 {
+            if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "gfx.submit: draw ${k} has an alpha map, which its material does not take" }
+            if coloured { return "gfx.submit: draw ${k} asks mesh ${id} for an alpha map's uv, which its colours take" }
+            if !gfx_texture_named_(s, b, tsent_at, tsent, tfreed_at, tfreed, amap) { return "gfx.submit: draw ${k} names texture ${amap}, which the scene has not" }
         }
         k = k + 1
     }

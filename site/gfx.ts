@@ -9,7 +9,7 @@ const { text, btn } = ui;
 text("gfx");
 
 // A cube of 8 corners and 12 triangles as mesh `id`, drawn `draws` times,
-// in ae3d.batch's layout (version 3, 32-bit words; with `lines` a line, its
+// in ae3d.batch's layout (version 4, 32-bit words; with `lines` a line, its
 // mesh's indices a pair, drawn by `material`): with `lit`, under an
 // ambient and a directional light, the mesh coloured when `coloured`, its
 // draws three.js's MeshStandardMaterial asking for the mesh's colours; with
@@ -22,10 +22,10 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
   const tw = texture ? 3 + ((texture.length + 3) >> 2) : 0;
   const lineMesh = o.lines ?? false, lv = 2, lix = 2;
   const meshWords = lineMesh ? 4 + lv * 8 + lix : 4 + v * 8 + (coloured ? v * 3 : 0) + ix;
-  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + draws * 35;
+  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + draws * 46;
   const buf = new ArrayBuffer(words * 4);
   const u = new Uint32Array(buf), f = new Float32Array(buf);
-  u[0] = magic; u[1] = 3; u[2] = words; u[3] = frame;
+  u[0] = magic; u[1] = 4; u[2] = words; u[3] = frame;
   for (let i = 0; i < 4; i++) { f[4 + i * 5] = 1; f[20 + i * 5] = 1; }   // view and lens: identity
   f[39] = 1;
   f[41] = 1; f[46] = 1; f[47] = 2;   // no tone mapping, exposure 1; no fog
@@ -67,7 +67,8 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     f[at + 4 + 12] = d;  // each draw moved along x
     if (lit || map) { f[at + 20] = 1; f[at + 21] = 1; f[at + 22] = 1; f[at + 23] = 1; }   // white, roughness 1
     u[at + 28] = map; f[at + 29] = 1; f[at + 33] = 1;    // the map, its uv matrix the identity
-    at += 35;
+    f[at + 39] = 1; f[at + 43] = 1;                      // no alpha map, its uv matrix the identity; no alpha test
+    at += 46;
   }
   return new Uint8Array(buf);
 }
@@ -94,9 +95,9 @@ refused("a mesh of two million vertices", () => {
   gfx.submit(scene, b);
 });
 refused("the colours of a mesh without", () => gfx.submit(scene, batch(3, true, 1, { lit: true, coloured: false })));
-refused("a light of kind 5", () => {
+refused("a light of kind 6", () => {
   const b = batch(3, true, 1, { lit: true });
-  new Uint32Array(b.buffer)[49] = 5;
+  new Uint32Array(b.buffer)[49] = 6;
   gfx.submit(scene, b);
 });
 refused("a hemisphere light casting a shadow", () => {
@@ -110,7 +111,7 @@ refused("the sky asking for its mesh's colours", () => {
   const b = batch(3, true, 1, { lit: true, material: 5 });
   gfx.submit(scene, b);
 });
-refused("a material past the sky", () => gfx.submit(scene, batch(3, true, 1, { material: 6 })));
+refused("a material past the Phong", () => gfx.submit(scene, batch(3, true, 1, { material: 7 })));
 // A texture (the helper decodes it; these bytes are a 1 by 1 GIF), and
 // the refusals a map earns.
 const gif = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 255, 255, 255, 0, 0, 0, 44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 68, 1, 0, 59]);

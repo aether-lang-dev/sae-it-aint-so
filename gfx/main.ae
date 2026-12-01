@@ -14,7 +14,7 @@
 //                           (then, started with --probe PATH: probe <before> <after>,
 //                           each read|refused: PATH read before its lockdown and in it)
 //   sae -> helper           open <id> <w> <h>           ->  ok <id>  |  err <id> <why>
-//                           submit <id> <draw 0|1>\n<an ae3d.batch, version 3>
+//                           submit <id> <draw 0|1>\n<an ae3d.batch, version 4>
 //                                                       ->  (draw 1) picture, or err <id> <why>
 //                           draw <id>                   ->  picture  |  err <id> <why>
 //                           free <id>                   (no answer)
