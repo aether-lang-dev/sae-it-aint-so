@@ -9,16 +9,21 @@ const { text, btn } = ui;
 text("gfx");
 
 // A cube of 8 corners and 12 triangles as mesh `id`, drawn `draws` times,
-// in ae3d.batch's layout (version 5, 32-bit words; with `lines` a line, its
+// in ae3d.batch's layout (version 6, 32-bit words; with `lines` a line, its
 // mesh's indices a pair, drawn by `material`): with `lit`, under an
 // ambient and a directional light, the mesh coloured when `coloured`, its
 // draws three.js's MeshStandardMaterial asking for the mesh's colours; with
 // `texture`, a texture of those bytes (id 5) sent, and with `map` the draws'
 // map (MeshBasicMaterial when not lit); with `instances`, instance set 4 of
 // that many sent (its `parts`, 1 matrices and 2 colours, both by default),
-// and each draw one of `drawn` instances of set `set` (4 by default).
+// and each draw one of `drawn` instances of set `set` (4 by default); with
+// `envs`, those environments sent (version 6: each a scene, here one draw
+// of the cube with the basic material, seen from inside, `side` texels a
+// face, its draw's `envFlags`), `envFreed` freed, and the scene lit by
+// environment `env` (0 none).
 type Opts = { id?: number; magic?: number; lit?: boolean; coloured?: boolean; texture?: Uint8Array; map?: number; lines?: boolean; material?: number;
-  instances?: number; parts?: number; drawn?: number; set?: number };
+  instances?: number; parts?: number; drawn?: number; set?: number;
+  envs?: number[]; side?: number; envFlags?: number; envFreed?: number[]; env?: number };
 function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): Uint8Array {
   const { id = 1, magic = 0x31424541, lit = false, coloured = lit, texture, map = 0 } = o;
   const v = 8, ix = 36, lights = lit ? 2 : 0;
@@ -27,10 +32,12 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
   const meshWords = lineMesh ? 4 + lv * 8 + lix : 4 + v * 8 + (coloured ? v * 3 : 0) + ix;
   const n = o.instances ?? 0, parts = o.parts ?? 3, drawn = o.drawn ?? 0;
   const setWords = n ? 3 + (parts & 1 ? n * 16 : 0) + (parts & 2 ? n * 3 : 0) : 0;
-  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + draws * 48;
+  const envs = o.envs ?? [], envFreed = o.envFreed ?? [];
+  const envWords = 1 + envs.length * (11 + 1 + 1 + 48) + 1 + envFreed.length + 11;
+  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + envWords + draws * 48;
   const buf = new ArrayBuffer(words * 4);
   const u = new Uint32Array(buf), f = new Float32Array(buf);
-  u[0] = magic; u[1] = 5; u[2] = words; u[3] = frame;
+  u[0] = magic; u[1] = 6; u[2] = words; u[3] = frame;
   for (let i = 0; i < 4; i++) { f[4 + i * 5] = 1; f[20 + i * 5] = 1; }   // view and lens: identity
   f[39] = 1;
   f[41] = 1; f[46] = 1; f[47] = 2;   // no tone mapping, exposure 1; no fog
@@ -72,6 +79,21 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     if (parts & 2) { for (let i = 0; i < n * 3; i++) f[at + i] = 0.5; at += n * 3; }
   }
   u[at++] = 0;          // instance sets freed
+  u[at++] = envs.length;  // environments: id, side, sigma, near, far, position, clear; no lights; one draw
+  for (const e of envs) {
+    u[at] = e; u[at + 1] = o.side ?? 64; f[at + 2] = 0.04; f[at + 3] = 0.1; f[at + 4] = 100; at += 11;
+    u[at++] = 0;
+    u[at++] = 1;
+    u[at] = id; u[at + 1] = 3; u[at + 2] = o.envFlags ?? 4; f[at + 3] = 1;
+    for (let i = 0; i < 4; i++) f[at + 4 + i * 5] = 50;   // the cube 50 times bigger, seen from inside (its back side)
+    f[at + 4 + 15] = 1;
+    f[at + 20] = 2; f[at + 21] = 2; f[at + 22] = 2;      // its light, over 1
+    f[at + 29] = 1; f[at + 33] = 1; f[at + 39] = 1; f[at + 43] = 1;
+    at += 48;
+  }
+  u[at++] = envFreed.length;
+  for (const e of envFreed) u[at++] = e;
+  u[at] = o.env ?? 0; f[at + 1] = 1; f[at + 2] = 1; f[at + 6] = 1; f[at + 10] = 1; at += 11;   // the scene's environment, intensity 1, no turn
   u[at++] = draws;
   for (let d = 0; d < draws; d++) {
     u[at] = id; u[at + 1] = o.material ?? (lit ? 2 : map ? 3 : 1); u[at + 2] = lit ? 2 : 0; f[at + 3] = 1;
@@ -146,6 +168,23 @@ refused("the sky instanced", () => gfx.submit(inst, batch(3, false, 1, { materia
 refused("instances over the page's limit", () => gfx.submit(inst, batch(3, false, 1, { instances: 131073, parts: 1, drawn: 1 })));
 print(`gfx instanced, after the refusals ${line(gfx.stats(inst))}, ${sets(gfx.stats(inst))}`);
 gfx.free(inst);
+// Environments (three.js's PMREMs): one sent and the scene lit by it, then
+// kept and freed; and the refusals environments earn.
+const envs = (s: { environments: number }) => `environments ${s.environments}`;
+const lighted = gfx.scene(64, 64);
+gfx.submit(lighted, batch(1, true, 1, { material: 2, envs: [1], env: 1 }));
+print(`gfx environment ${line(gfx.stats(lighted))}, ${envs(gfx.stats(lighted))}`);
+gfx.submit(lighted, batch(2, false, 1, { material: 2, env: 1 }));
+print(`gfx environment kept ${line(gfx.stats(lighted))}, ${envs(gfx.stats(lighted))}`);
+refused("an environment 100 a side", () => gfx.submit(lighted, batch(3, false, 1, { envs: [2], side: 100 })));
+refused("an environment's draw receiving a shadow", () => gfx.submit(lighted, batch(3, false, 1, { envs: [2], envFlags: 20 })));
+refused("a scene lit by an environment it has not", () => gfx.submit(lighted, batch(3, false, 1, { env: 9 })));
+refused("an environment freed that it has not", () => gfx.submit(lighted, batch(3, false, 1, { envFreed: [7] })));
+refused("environments over the page's limit", () => gfx.submit(lighted, batch(3, false, 1, { envs: [2, 3, 4, 5] })));
+print(`gfx environment, after the refusals ${line(gfx.stats(lighted))}, ${envs(gfx.stats(lighted))}`);
+gfx.submit(lighted, batch(3, false, 1, { envFreed: [1] }));
+print(`gfx environment freed ${line(gfx.stats(lighted))}, ${envs(gfx.stats(lighted))}`);
+gfx.free(lighted);
 print(`gfx after the refusals ${line(gfx.stats(scene))}`);
 const textured = gfx.scene(64, 64);
 gfx.submit(textured, batch(1, true, 1, { texture: gif, map: 5 }));

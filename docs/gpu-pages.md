@@ -7,7 +7,12 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 5: instanced draws, three.js's InstancedMesh:
+`ae3d.batch` layout (version 6: environments, three.js's
+PMREMGenerator.fromScene: a scene sent once, its lights and draws, which
+the helper draws into a cube and filters into three.js's PMREM when it
+takes the batch, and a scene lit by it (the standard, Lambert and Phong
+materials), a page's live environments held to GFX_ENVIRONMENTS_MAX and
+each cube to 512 a side; version 5: instanced draws, three.js's InstancedMesh:
 instance sets of matrices and colours the helper keeps till freed, a draw
 of some of a set's instances, its draws grown to 48 words, with a page's
 live instance sets and instances held to GFX_SETS_MAX and
@@ -37,7 +42,8 @@ pose to a median of 0/255 (`sae-port/horse/spec_horse.ae`), as do the
 textured crate, the spot light example (Lucy, a projected map, a PCF
 shadow), the hemisphere light example (the flamingo, its shadow, the fog
 and the sky), the point light example and the dynamic instancing example
-(10,000 boxes, their matrices sent every frame), each in `sae-port/`. Still open: containment of the helper (a
+(10,000 boxes, their matrices sent every frame, lit by the example's
+RoomEnvironment), each in `sae-port/`. Still open: containment of the helper (a
 process sandbox that can hold a GL driver), Vulkan or Metal, and whether the
 builder API is wanted beside the batch.
 
@@ -114,7 +120,14 @@ time, and copies each picture into its view and repaints it.
 
 ### When it dies or hangs
 
-A picture not back within 3 s is a hung helper, killed at once. A helper
+A picture not back within 3 s is a hung helper, killed at once, but a
+batch carrying environments earns 30 s more for each (a cube of 256 a side;
+four times that for 512) till a picture of it or a later frame comes, and
+the frames sent meanwhile are not held to the writer's 5 s bound for as
+long (`frames.grace`): the
+helper makes an environment when it takes the batch, its one long piece of
+work (about 6 s for the dynamic instancing example's on Mesa's llvmpipe, a
+CPU), and says how long it took on its output. A helper
 that dies, hangs or breaks the protocol loses every scene it drew: the
 browser says so once, `gfx.stats(scene).error` says why, and `gfx.submit`
 on a lost scene throws it. The browser goes on. The next `gfx.scene` starts

@@ -51,7 +51,7 @@ import std.json
 import std.sandbox
 import services.frames
 
-exports (start, start_wslc, start_socket, start_socket_env, socket, alive, why, call, send_frame, flush, set_max_frame, poll, kill, stop, excerpt, MAX_FRAME)
+exports (start, start_wslc, start_socket, start_socket_env, socket, alive, why, call, send_frame, flush, grace, set_max_frame, poll, kill, stop, excerpt, MAX_FRAME)
 
 // The largest frame either side may send. A header announcing more is an
 // error, and the channel is closed.
@@ -316,6 +316,14 @@ flush(h: ptr, ms: int) -> string {
         return b.why
     }
     return ""
+}
+
+// The child may take no frame for up to `ms` from now (frames.grace): it
+// was handed long work.
+grace(h: ptr, ms: int) {
+    if alive(h) == 0 { return }
+    b = h as *Backend
+    frames.grace(b.out, ms)
 }
 
 // The largest frame the child may send from now on (MAX_FRAME at start).

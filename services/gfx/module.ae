@@ -26,7 +26,7 @@ import std.mem
 import std.bytes (string_from_ptr)
 import services.backend
 
-exports (start, alive, why, hello, probe, open, submit_frame, send_frame, flush, draw, free_scene, bye, poll, kill,
+exports (start, alive, why, hello, probe, open, submit_frame, send_frame, flush, grace, draw, free_scene, bye, poll, kill,
          stop, reply_op, reply_id, reply_frame, reply_w, reply_h, reply_ms, reply_text, reply_pixels,
          reply_free, grants_linux, PROTOCOL, ENV_NAMES)
 
@@ -180,6 +180,14 @@ flush(h: ptr, ms: int) -> string {
     g = h as *Gfx
     if backend.flush(g.be, ms) != "" { return why(h) }
     return ""
+}
+
+// The helper may take no frame for up to `ms` from now: it was sent a
+// batch carrying environments, which it makes when it takes the batch.
+grace(h: ptr, ms: int) {
+    if alive(h) == 0 { return }
+    g = h as *Gfx
+    backend.grace(g.be, ms)
 }
 
 // The next message: (reply, "") with a *Reply (reply_free it), (null, "")

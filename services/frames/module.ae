@@ -31,7 +31,7 @@ import std.list
 import std.string
 import std.time (now_ms)
 
-exports (read, excerpt, writer, put, put_fd, pump, flush, stalled, close_writer, OK, EOF, BROKE, FAILED, WRITE_MS)
+exports (read, excerpt, writer, put, put_fd, pump, flush, grace, stalled, close_writer, OK, EOF, BROKE, FAILED, WRITE_MS)
 
 // read's outcomes.
 const OK = 0       // (data, OK, "")
@@ -162,6 +162,7 @@ struct Writer {
     since: long      // when fw was handed the frame it is writing
     why: string      // why the writer failed, "" while it has not
     stall: int       // 1 when why is the peer not reading
+    grace_until: long // till when the peer may take longer than WRITE_MS (grace), 0 none
 }
 
 // A writer for `fd`: frames put with put() go out in order, as the peer
@@ -274,11 +275,21 @@ pump(h: ptr) -> string {
         }
         w.since = now_ms()
     }
-    if now_ms() - w.since > WRITE_MS {
+    if now_ms() - w.since > WRITE_MS && now_ms() > w.grace_until {
         left = (w.queued as long) + ipc.frame_writer_pending(w.fw)
         fail_(w, "a frame waited ${WRITE_MS / 1000} s and was not taken (${left} bytes waiting)", 1)
     }
     return w.why
+}
+
+// The peer may take no frame for up to `ms` from now without being taken
+// for stopped: it was handed work it said would take that long (the GPU
+// helper making an environment). A later grace that ends sooner changes
+// nothing.
+grace(h: ptr, ms: int) {
+    w = h as *Writer
+    until = now_ms() + (ms as long)
+    if until > w.grace_until { w.grace_until = until }
 }
 
 // pump, and while bytes are still waiting, wait up to `ms` in all for the

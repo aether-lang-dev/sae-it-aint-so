@@ -7446,9 +7446,11 @@ sae_ui_image(p: *Page, this_val: int, argv: int) -> int {
 //
 // Budgets (provisional, like the rasters'): GFX_SCENES_MAX scenes a page,
 // GFX_DIM_MAX on either side, GFX_MESHES_MAX meshes, GFX_VERTICES_MAX
-// vertices, GFX_SETS_MAX instance sets and GFX_INSTANCES_MAX instances a
-// page over all its scenes, GFX_DRAWS_MAX draws and GFX_BATCH_MAX bytes a
-// batch. Over any is a TypeError saying which, and
+// vertices, GFX_SETS_MAX instance sets, GFX_INSTANCES_MAX instances and
+// GFX_ENVIRONMENTS_MAX environments (three.js's PMREMs, each a cube of
+// GFX_ENV_SIDE_MAX texels a side at most) a page over all its scenes,
+// GFX_DRAWS_MAX draws (and as many in each environment's scene) and
+// GFX_BATCH_MAX bytes a batch. Over any is a TypeError saying which, and
 // the batch changes nothing.
 
 const GFX_SCENES_MAX = 4
@@ -7458,7 +7460,7 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 5
+const GFX_VERSION = 6
 const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far
 const GFX_LIGHT_WORDS = 44
 const GFX_LIGHTS_MAX = 8           // a batch's: 4 directional, 2 spot, 2 point and 1 hemisphere at most,
@@ -7473,6 +7475,11 @@ const GFX_SETS_MAX = 256           // a page's live instance sets, over all its 
 const GFX_INSTANCES_MAX = 131072   // a page's live instances (three.js's InstancedMesh), over all its scenes
 const GFX_INST_MATRICES = 1        // an instance set's parts: its matrices (16 words an instance),
 const GFX_INST_COLOURS = 2         //   its colours (3)
+const GFX_ENVIRONMENTS_MAX = 4     // a page's live environments (three.js's PMREMs), over all its scenes
+const GFX_ENV_HEAD_WORDS = 11      // an environment's id, side, sigma, near, far, position[3], clear[3]
+const GFX_ENV_SCENE_WORDS = 11     // the scene's environment: its id, intensity, rotation[9]
+const GFX_ENV_SIDE_MIN = 64        // an environment's cube's side: a power of two from these
+const GFX_ENV_SIDE_MAX = 512
 const GFX_MATERIALS = 6            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
                                    //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial), 6: its MeshPhongMaterial
 const GFX_SKY = 5
@@ -7484,6 +7491,7 @@ const GFX_FLAGS = 127              // 1 both sides, 2 the mesh's colours, 4 its 
                                    //   16 receives them, 32 not tone mapped, 64 not fogged
 const GFX_MESH_COLOURS = 2         // a draw's flag: its mesh's colours
 const GFX_CASTS = 8                // a draw's flag: it casts shadows
+const GFX_RECEIVES = 16            // a draw's flag: it receives them
 const GFX_COLOURS = 1              // a mesh's attribute: it has colours
 const GFX_LINES = 2                // a mesh's attribute: its indices are pairs, a line each
 
@@ -7494,6 +7502,8 @@ struct GfxScene {
     meshes: ptr      // std.list of *GfxMesh
     textures: ptr    // std.list of its live textures' ids, as boxed longs (GfxTexture)
     sets: ptr        // std.list of *GfxSet, its live instance sets
+    envs: ptr        // std.list of its live environments' ids (GfxTexture)
+    at_: ptr         // *GfxAt: where the batch being checked has its sections
     frame: long      // the page's count, from its last batch
     draws: int       // in its last batch
     batches: int
@@ -7511,6 +7521,8 @@ struct GfxScene {
     pic_frame: long  // the batch frame the last picture shows
     draw_ms: int     // the helper's time for it
     round_ms: int    // from the ask sent to the picture shown
+    env_frame: long  // the last batch that carried environments (0 none), and the time
+    env_allow: int   //   its making may take, till a picture of it or a later frame comes
 }
 
 struct GfxTexture {
@@ -7520,6 +7532,23 @@ struct GfxTexture {
 struct GfxSet {
     id: long
     count: int       // its instances
+}
+
+// Where a batch's sections are, for the checks of draws that name what
+// they hold (gfx_draw_refusal_).
+struct GfxAt {
+    tsent_at: int
+    tsent: int
+    tfreed_at: int
+    tfreed: int
+    sent_at: int
+    sent: int
+    freed_at: int
+    freed: int
+    isent_at: int
+    isent: int
+    ifreed_at: int
+    ifreed: int
 }
 
 struct GfxMesh {
@@ -7566,6 +7595,14 @@ gfx_scene_drop_(s: *GfxScene) {
         i = i - 1
     }
     list.free(s.sets)
+    i = list.size(s.envs) - 1
+    while i >= 0 {
+        ev, _ = list.get(s.envs, i)
+        heap.free(ev as *GfxTexture)
+        i = i - 1
+    }
+    list.free(s.envs)
+    heap.free(s.at_ as *GfxAt)
     heap.free(s)
 }
 
@@ -7580,6 +7617,38 @@ gfx_page_free_(p: *Page) {
         i = i - 1
     }
     list.free(p.gfx)
+}
+
+// The page's environments over all its scenes but `but`.
+gfx_envs_used_(p: *Page, but: *GfxScene) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    envs = 0
+    i = 0
+    while i < list.size(p.gfx) {
+        sv, _ = list.get(p.gfx, i)
+        if (sv as *GfxScene) != but { envs = envs + list.size((sv as *GfxScene).envs) }
+        i = i + 1
+    }
+    return envs
+}
+
+gfx_env_at_(s: *GfxScene, id: long) -> int {
+    k = 0
+    while k < list.size(s.envs) {
+        ev, _ = list.get(s.envs, k)
+        if (ev as *GfxTexture).id == id { return k }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+// The words an environment section at word `at` takes (its lights and
+// draws counted; checked to fit first).
+gfx_env_words_(b: ptr, at: int) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    l = gfx_w_(b, at + GFX_ENV_HEAD_WORDS) as int
+    d_at = at + GFX_ENV_HEAD_WORDS + 1 + l * GFX_LIGHT_WORDS
+    return d_at + 1 + (gfx_w_(b, d_at) as int) * GFX_DRAW_WORDS - at
 }
 
 // The page's instance sets and instances over all its scenes but `but`.
@@ -7677,6 +7746,142 @@ gfx_mesh_words_(b: ptr, at: int) -> int {
     return size
 }
 
+// The `n` lights at word `at` checked (`what` names them in a refusal):
+// their kinds, shadows and maps, and how many of each. An environment's
+// (`env`) cast no shadow and project no map.
+gfx_lights_refusal_(b: ptr, at: int, n: int, what: string, env: bool) -> string {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    directional = 0
+    spots = 0
+    points = 0
+    hemis = 0
+    slots = 0
+    k = 0
+    while k < n {
+        l = at + k * GFX_LIGHT_WORDS
+        kind = gfx_w_(b, l)
+        if kind == 2 {
+            directional = directional + 1
+        } else if kind == 3 {
+            hemis = hemis + 1
+        } else if kind == 4 {
+            spots = spots + 1
+        } else if kind == 5 {
+            points = points + 1
+        } else if kind != 1 {
+            return "${what} ${k}'s kind ${kind} is not one there is"
+        }
+        shadow = gfx_w_(b, l + 18)
+        if shadow > 1 || (shadow == 1 && kind != 2 && kind != 4 && kind != 5) { return "${what} ${k} of kind ${kind} cannot cast a shadow" }
+        if gfx_w_(b, l + 17) != 0 && kind != 4 { return "${what} ${k} has a map, which only a spot light takes" }
+        if shadow == 1 {
+            mw = gfx_w_(b, l + 23)
+            mh = gfx_w_(b, l + 24)
+            if mw < 1 || mh < 1 || mw > (GFX_SHADOW_SIDE_MAX as long) || mh > (GFX_SHADOW_SIDE_MAX as long) {
+                return "${what} ${k}'s shadow map is ${mw} by ${mh}, not 1 to ${GFX_SHADOW_SIDE_MAX} a side"
+            }
+            // A point light's six cube faces share one map, three across and two down.
+            if kind == 5 && (mw != mh || mw * 3 > (GFX_SHADOW_SIDE_MAX as long)) {
+                return "${what} ${k} (a point light)'s shadow map faces are ${mw} by ${mh}, not square and at most ${GFX_SHADOW_SIDE_MAX / 3} a side"
+            }
+        }
+        if shadow == 1 || gfx_w_(b, l + 17) != 0 { slots = slots + 1 }
+        k = k + 1
+    }
+    if directional > GFX_DIRECTIONAL_MAX { return "gfx.submit: ${directional} directional lights, over the ${GFX_DIRECTIONAL_MAX} limit" }
+    if spots > GFX_SPOT_MAX { return "gfx.submit: ${spots} spot lights, over the ${GFX_SPOT_MAX} limit" }
+    if points > GFX_POINT_MAX { return "gfx.submit: ${points} point lights, over the ${GFX_POINT_MAX} limit" }
+    if hemis > GFX_HEMISPHERE_MAX { return "gfx.submit: ${hemis} hemisphere lights, over the ${GFX_HEMISPHERE_MAX} limit" }
+    if slots > GFX_SLOTS_MAX { return "gfx.submit: ${slots} lights cast shadows or project maps, over the ${GFX_SLOTS_MAX} limit" }
+    if env && slots > 0 { return "${what}s cast a shadow or project a map, which an environment's do not" }
+    return ""
+}
+
+// A draw at word `d` checked (`what` names it in a refusal): its mesh,
+// material, flags, maps and instances, against the sections s.at_ says.
+gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    x = s.at_ as *GfxAt
+    id = gfx_w_(b, d)
+    found = false
+    coloured = false
+    lined = false
+    j = x.sent_at
+    q = 0
+    while q < x.sent && !found {
+        if gfx_w_(b, j) == id {
+            found = true
+            coloured = (gfx_w_(b, j + 3) & (GFX_COLOURS as long)) != 0
+            lined = (gfx_w_(b, j + 3) & (GFX_LINES as long)) != 0
+        }
+        j = j + gfx_mesh_words_(b, j)
+        q = q + 1
+    }
+    mk = gfx_mesh_at_(s, id)
+    if !found && mk >= 0 {
+        found = true
+        q = 0
+        while q < x.freed {
+            if gfx_w_(b, x.freed_at + q) == id { found = false }
+            q = q + 1
+        }
+        mv, _ = list.get(s.meshes, mk)
+        coloured = (mv as *GfxMesh).colours == 1
+        lined = (mv as *GfxMesh).lines == 1
+    }
+    if !found { return "${what} names mesh ${id}, which the scene has not" }
+    material = gfx_w_(b, d + 1)
+    if material < 1 || material > (GFX_MATERIALS as long) { return "${what}'s material ${material} is not one there is" }
+    flags = gfx_w_(b, d + 2)
+    if flags > (GFX_FLAGS as long) || (flags & 5) == 5 { return "${what}'s flags ${flags}" }
+    if lined && (material != (GFX_BASIC as long) || (flags & (GFX_CASTS as long)) != 0) {
+        return "${what} draws mesh ${id}'s lines with material ${material} or casting a shadow; lines are basic and cast none"
+    }
+    if (flags & (GFX_MESH_COLOURS as long)) != 0 {
+        if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "${what} asks for its mesh's colours, which its material does not take" }
+        if !coloured { return "${what} asks for mesh ${id}'s colours, which it has none of" }
+    }
+    map = gfx_w_(b, d + 28)
+    if map != 0 {
+        if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "${what} has a map, which its material does not take" }
+        if coloured { return "${what} asks mesh ${id} for a map's uv, which its colours take" }
+        mapped = false
+        j = x.tsent_at
+        q = 0
+        while q < x.tsent && !mapped {
+            if gfx_w_(b, j) == map { mapped = true }
+            j = j + 3 + ((gfx_w_(b, j + 1) + 3) / 4) as int
+            q = q + 1
+        }
+        if !mapped && gfx_texture_at_(s, map) >= 0 {
+            mapped = true
+            q = 0
+            while q < x.tfreed {
+                if gfx_w_(b, x.tfreed_at + q) == map { mapped = false }
+                q = q + 1
+            }
+        }
+        if !mapped { return "${what} names texture ${map}, which the scene has not" }
+    }
+    amap = gfx_w_(b, d + 38)
+    if amap != 0 {
+        if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "${what} has an alpha map, which its material does not take" }
+        if coloured { return "${what} asks mesh ${id} for an alpha map's uv, which its colours take" }
+        if !gfx_texture_named_(s, b, x.tsent_at, x.tsent, x.tfreed_at, x.tfreed, amap) { return "${what} names texture ${amap}, which the scene has not" }
+    }
+    iset = gfx_w_(b, d + 46)
+    drawn = gfx_w_(b, d + 47)
+    if iset == 0 {
+        if drawn != 0 { return "${what} draws ${drawn} instances of no instance set" }
+    } else {
+        have = gfx_set_named_(s, b, x.isent_at, x.isent, x.ifreed_at, x.ifreed, iset)
+        if have < 0 { return "${what} names instance set ${iset}, which the scene has not" }
+        if drawn > have { return "${what} draws ${drawn} of instance set ${iset}'s ${have} instances" }
+        if material == (GFX_SKY as long) || lined { return "${what} is instanced, which material ${material} and lines are not" }
+    }
+    return ""
+}
+
 // "" when the batch (n bytes at b) is whole and within the page's budgets,
 // else why not. Nothing changes here: gfx_take_ applies a batch this
 // passed. ae3d.batch checks the same layout again before it draws.
@@ -7705,48 +7910,8 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
     if lights > (GFX_LIGHTS_MAX as long) { return "gfx.submit: ${lights} lights, over the ${GFX_LIGHTS_MAX} limit a batch" }
     if (at as long) + lights * (GFX_LIGHT_WORDS as long) + 1 > (words as long) { return "gfx.submit: its lights run past the end" }
     lights_at = at
-    directional = 0
-    spots = 0
-    points = 0
-    hemis = 0
-    slots = 0
-    k = 0
-    while (k as long) < lights {
-        l = at + k * GFX_LIGHT_WORDS
-        kind = gfx_w_(b, l)
-        if kind == 2 {
-            directional = directional + 1
-        } else if kind == 3 {
-            hemis = hemis + 1
-        } else if kind == 4 {
-            spots = spots + 1
-        } else if kind == 5 {
-            points = points + 1
-        } else if kind != 1 {
-            return "gfx.submit: light ${k}'s kind ${kind} is not one there is"
-        }
-        shadow = gfx_w_(b, l + 18)
-        if shadow > 1 || (shadow == 1 && kind != 2 && kind != 4 && kind != 5) { return "gfx.submit: light ${k} of kind ${kind} cannot cast a shadow" }
-        if gfx_w_(b, l + 17) != 0 && kind != 4 { return "gfx.submit: light ${k} has a map, which only a spot light takes" }
-        if shadow == 1 {
-            mw = gfx_w_(b, l + 23)
-            mh = gfx_w_(b, l + 24)
-            if mw < 1 || mh < 1 || mw > (GFX_SHADOW_SIDE_MAX as long) || mh > (GFX_SHADOW_SIDE_MAX as long) {
-                return "gfx.submit: light ${k}'s shadow map is ${mw} by ${mh}, not 1 to ${GFX_SHADOW_SIDE_MAX} a side"
-            }
-            // A point light's six cube faces share one map, three across and two down.
-            if kind == 5 && (mw != mh || mw * 3 > (GFX_SHADOW_SIDE_MAX as long)) {
-                return "gfx.submit: point light ${k}'s shadow map faces are ${mw} by ${mh}, not square and at most ${GFX_SHADOW_SIDE_MAX / 3} a side"
-            }
-        }
-        if shadow == 1 || gfx_w_(b, l + 17) != 0 { slots = slots + 1 }
-        k = k + 1
-    }
-    if directional > GFX_DIRECTIONAL_MAX { return "gfx.submit: ${directional} directional lights, over the ${GFX_DIRECTIONAL_MAX} limit" }
-    if spots > GFX_SPOT_MAX { return "gfx.submit: ${spots} spot lights, over the ${GFX_SPOT_MAX} limit" }
-    if points > GFX_POINT_MAX { return "gfx.submit: ${points} point lights, over the ${GFX_POINT_MAX} limit" }
-    if hemis > GFX_HEMISPHERE_MAX { return "gfx.submit: ${hemis} hemisphere lights, over the ${GFX_HEMISPHERE_MAX} limit" }
-    if slots > GFX_SLOTS_MAX { return "gfx.submit: ${slots} lights cast shadows or project maps, over the ${GFX_SLOTS_MAX} limit" }
+    lwhy = gfx_lights_refusal_(b, at, lights as int, "gfx.submit: light", false)
+    if lwhy != "" { return lwhy }
     at = at + (lights as int) * GFX_LIGHT_WORDS
     // The textures: image files the GPU helper decodes (ae3d.picture), each
     // an id, its bytes and its flags, then the ids freed.
@@ -7937,90 +8102,127 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
     at = at + ifreed
     if used_sets + lsets > GFX_SETS_MAX { return "gfx.submit: this page's scenes would hold ${used_sets + lsets} instance sets, over the ${GFX_SETS_MAX} limit" }
     if (used_instances as long) + instances > (GFX_INSTANCES_MAX as long) { return "gfx.submit: this page's scenes would hold ${(used_instances as long) + instances} instances, over the ${GFX_INSTANCES_MAX} limit" }
+    x = s.at_ as *GfxAt
+    x.tsent_at = tsent_at
+    x.tsent = tsent
+    x.tfreed_at = tfreed_at
+    x.tfreed = tfreed
+    x.sent_at = sent_at
+    x.sent = sent
+    x.freed_at = freed_at
+    x.freed = freed
+    x.isent_at = isent_at
+    x.isent = isent
+    x.ifreed_at = ifreed_at
+    x.ifreed = ifreed
+    // The environments (three.js's PMREMs): each one's scene, its lights
+    // and draws checked as the batch's are, made by the helper when it
+    // takes the batch; then those freed, and the one the scene is lit by.
+    if at + 1 > words { return "gfx.submit: the batch ends before its environments" }
+    esent = gfx_w_(b, at) as int
+    at = at + 1
+    esent_at = at
+    if esent > GFX_ENVIRONMENTS_MAX { return "gfx.submit: ${esent} environments sent, over the ${GFX_ENVIRONMENTS_MAX} limit" }
+    elive = list.size(s.envs)
+    k = 0
+    while k < esent {
+        if at + GFX_ENV_HEAD_WORDS + 1 > words { return "gfx.submit: environment ${k} runs past the end" }
+        eid = gfx_w_(b, at)
+        side = gfx_w_(b, at + 1)
+        if eid == 0 { return "gfx.submit: environment ${k} has id 0" }
+        if side < (GFX_ENV_SIDE_MIN as long) || side > (GFX_ENV_SIDE_MAX as long) || (side & (side - 1)) != 0 {
+            return "gfx.submit: environment ${eid}'s side ${side} is not a power of two from ${GFX_ENV_SIDE_MIN} to ${GFX_ENV_SIDE_MAX}"
+        }
+        sigma = mem.get_float32(b, (at + 2) * 4)
+        near = mem.get_float32(b, (at + 3) * 4)
+        far = mem.get_float32(b, (at + 4) * 4)
+        if !(sigma >= 0.0 && sigma <= 1000.0) { return "gfx.submit: environment ${eid}'s sigma ${sigma} is not 0 to 1000" }
+        if !(near > 0.0) || !(far > near) || !(far < 1.0e30) { return "gfx.submit: environment ${eid}'s near ${near} and far ${far}" }
+        q = 5
+        while q < GFX_ENV_HEAD_WORDS {
+            v = mem.get_float32(b, (at + q) * 4)
+            if !(v >= 0.0 - 1.0e30 && v <= 1.0e30) { return "gfx.submit: environment ${eid}'s position or clear colour is not a number" }
+            q = q + 1
+        }
+        j = esent_at
+        q = 0
+        while q < k {
+            if gfx_w_(b, j) == eid { return "gfx.submit: environment ${eid} sent twice" }
+            j = j + gfx_env_words_(b, j)
+            q = q + 1
+        }
+        if gfx_env_at_(s, eid) < 0 { elive = elive + 1 }
+        l_at = at + GFX_ENV_HEAD_WORDS
+        el = gfx_w_(b, l_at)
+        if el > (GFX_LIGHTS_MAX as long) { return "gfx.submit: environment ${eid} has ${el} lights, over the ${GFX_LIGHTS_MAX} limit" }
+        if (l_at as long) + 1 + el * (GFX_LIGHT_WORDS as long) + 1 > (words as long) { return "gfx.submit: environment ${eid}'s lights run past the end" }
+        lwhy = gfx_lights_refusal_(b, l_at + 1, el as int, "gfx.submit: environment ${eid}'s light", true)
+        if lwhy != "" { return lwhy }
+        d_at = l_at + 1 + (el as int) * GFX_LIGHT_WORDS
+        ed = gfx_w_(b, d_at)
+        if ed > (GFX_DRAWS_MAX as long) { return "gfx.submit: environment ${eid} has ${ed} draws, over the ${GFX_DRAWS_MAX} limit" }
+        if (d_at as long) + 1 + ed * (GFX_DRAW_WORDS as long) > (words as long) { return "gfx.submit: environment ${eid}'s draws run past the end" }
+        q = 0
+        while (q as long) < ed {
+            d = d_at + 1 + q * GFX_DRAW_WORDS
+            dwhy = gfx_draw_refusal_(s, b, d, "gfx.submit: environment ${eid}'s draw ${q}")
+            if dwhy != "" { return dwhy }
+            if (gfx_w_(b, d + 2) & ((GFX_CASTS + GFX_RECEIVES) as long)) != 0 { return "gfx.submit: environment ${eid}'s draw ${q} casts or receives a shadow" }
+            q = q + 1
+        }
+        at = d_at + 1 + (ed as int) * GFX_DRAW_WORDS
+        k = k + 1
+    }
+    if at + 1 > words { return "gfx.submit: the batch ends before its environment frees" }
+    efreed = gfx_w_(b, at) as int
+    at = at + 1
+    efreed_at = at
+    if (at as long) + (efreed as long) + 1 > (words as long) { return "gfx.submit: its environment frees run past the end" }
+    k = 0
+    while k < efreed {
+        if gfx_env_at_(s, gfx_w_(b, at + k)) < 0 { return "gfx.submit: it frees environment ${gfx_w_(b, at + k)}, which the scene has not" }
+        if gfx_earlier_(b, at, k) { return "gfx.submit: it frees environment ${gfx_w_(b, at + k)} twice" }
+        elive = elive - 1
+        k = k + 1
+    }
+    at = at + efreed
+    if gfx_envs_used_(p, s) + elive > GFX_ENVIRONMENTS_MAX { return "gfx.submit: this page's scenes would hold ${gfx_envs_used_(p, s) + elive} environments, over the ${GFX_ENVIRONMENTS_MAX} limit" }
+    if at + GFX_ENV_SCENE_WORDS + 1 > words { return "gfx.submit: the batch ends before its scene's environment" }
+    eid = gfx_w_(b, at)
+    if eid != 0 {
+        named = false
+        j = esent_at
+        q = 0
+        while q < esent {
+            if gfx_w_(b, j) == eid { named = true }
+            j = j + gfx_env_words_(b, j)
+            q = q + 1
+        }
+        if !named && gfx_env_at_(s, eid) >= 0 {
+            named = true
+            q = 0
+            while q < efreed {
+                if gfx_w_(b, efreed_at + q) == eid { named = false }
+                q = q + 1
+            }
+        }
+        if !named { return "gfx.submit: the scene's environment ${eid} is not one the scene has" }
+    }
+    q = 1
+    while q < GFX_ENV_SCENE_WORDS {
+        v = mem.get_float32(b, (at + q) * 4)
+        if !(v >= 0.0 - 1.0e30 && v <= 1.0e30) { return "gfx.submit: the scene's environment intensity or rotation is not a number" }
+        q = q + 1
+    }
+    at = at + GFX_ENV_SCENE_WORDS
     draws = gfx_w_(b, at)
     at = at + 1
     if draws > (GFX_DRAWS_MAX as long) { return "gfx.submit: ${draws} draws, over the ${GFX_DRAWS_MAX} limit a batch" }
     if (at as long) + draws * (GFX_DRAW_WORDS as long) != (words as long) { return "gfx.submit: its draws do not end it" }
     k = 0
     while (k as long) < draws {
-        d = at + k * GFX_DRAW_WORDS
-        id = gfx_w_(b, d)
-        found = false
-        coloured = false
-        lined = false
-        j = sent_at
-        q = 0
-        while q < sent && !found {
-            if gfx_w_(b, j) == id {
-                found = true
-                coloured = (gfx_w_(b, j + 3) & (GFX_COLOURS as long)) != 0
-                lined = (gfx_w_(b, j + 3) & (GFX_LINES as long)) != 0
-            }
-            j = j + gfx_mesh_words_(b, j)
-            q = q + 1
-        }
-        mk = gfx_mesh_at_(s, id)
-        if !found && mk >= 0 {
-            found = true
-            q = 0
-            while q < freed {
-                if gfx_w_(b, freed_at + q) == id { found = false }
-                q = q + 1
-            }
-            mv, _ = list.get(s.meshes, mk)
-            coloured = (mv as *GfxMesh).colours == 1
-            lined = (mv as *GfxMesh).lines == 1
-        }
-        if !found { return "gfx.submit: draw ${k} names mesh ${id}, which the scene has not" }
-        material = gfx_w_(b, d + 1)
-        if material < 1 || material > (GFX_MATERIALS as long) { return "gfx.submit: draw ${k}'s material ${material} is not one there is" }
-        flags = gfx_w_(b, d + 2)
-        if flags > (GFX_FLAGS as long) || (flags & 5) == 5 { return "gfx.submit: draw ${k}'s flags ${flags}" }
-        if lined && (material != (GFX_BASIC as long) || (flags & (GFX_CASTS as long)) != 0) {
-            return "gfx.submit: draw ${k} draws mesh ${id}'s lines with material ${material} or casting a shadow; lines are basic and cast none"
-        }
-        if (flags & (GFX_MESH_COLOURS as long)) != 0 {
-            if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "gfx.submit: draw ${k} asks for its mesh's colours, which its material does not take" }
-            if !coloured { return "gfx.submit: draw ${k} asks for mesh ${id}'s colours, which it has none of" }
-        }
-        map = gfx_w_(b, d + 28)
-        if map != 0 {
-            if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "gfx.submit: draw ${k} has a map, which its material does not take" }
-            if coloured { return "gfx.submit: draw ${k} asks mesh ${id} for a map's uv, which its colours take" }
-            mapped = false
-            j = tsent_at
-            q = 0
-            while q < tsent && !mapped {
-                if gfx_w_(b, j) == map { mapped = true }
-                j = j + 3 + ((gfx_w_(b, j + 1) + 3) / 4) as int
-                q = q + 1
-            }
-            if !mapped && gfx_texture_at_(s, map) >= 0 {
-                mapped = true
-                q = 0
-                while q < tfreed {
-                    if gfx_w_(b, tfreed_at + q) == map { mapped = false }
-                    q = q + 1
-                }
-            }
-            if !mapped { return "gfx.submit: draw ${k} names texture ${map}, which the scene has not" }
-        }
-        amap = gfx_w_(b, d + 38)
-        if amap != 0 {
-            if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "gfx.submit: draw ${k} has an alpha map, which its material does not take" }
-            if coloured { return "gfx.submit: draw ${k} asks mesh ${id} for an alpha map's uv, which its colours take" }
-            if !gfx_texture_named_(s, b, tsent_at, tsent, tfreed_at, tfreed, amap) { return "gfx.submit: draw ${k} names texture ${amap}, which the scene has not" }
-        }
-        iset = gfx_w_(b, d + 46)
-        drawn = gfx_w_(b, d + 47)
-        if iset == 0 {
-            if drawn != 0 { return "gfx.submit: draw ${k} draws ${drawn} instances of no instance set" }
-        } else {
-            have = gfx_set_named_(s, b, isent_at, isent, ifreed_at, ifreed, iset)
-            if have < 0 { return "gfx.submit: draw ${k} names instance set ${iset}, which the scene has not" }
-            if drawn > have { return "gfx.submit: draw ${k} draws ${drawn} of instance set ${iset}'s ${have} instances" }
-            if material == (GFX_SKY as long) || lined { return "gfx.submit: draw ${k} is instanced, which material ${material} and lines are not" }
-        }
+        dwhy = gfx_draw_refusal_(s, b, at + k * GFX_DRAW_WORDS, "gfx.submit: draw ${k}")
+        if dwhy != "" { return dwhy }
         k = k + 1
     }
     return ""
@@ -8185,6 +8387,37 @@ gfx_take_(s: *GfxScene, b: ptr, n: int) {
         k = k + 1
     }
     at = at + ifreed
+    esent = gfx_w_(b, at) as int
+    at = at + 1
+    if esent > 0 {
+        s.env_frame = gfx_w_(b, 3)
+        s.env_allow = 0
+    }
+    k = 0
+    while k < esent {
+        eid = gfx_w_(b, at)
+        sd = (gfx_w_(b, at + 1) as int) / 256
+        if sd < 1 { sd = 1 }
+        s.env_allow = s.env_allow + GFX_ENV_MS * sd * sd
+        if gfx_env_at_(s, eid) < 0 {
+            e = heap.new(GfxTexture)
+            e.id = eid
+            list.add(s.envs, e as ptr)
+        }
+        at = at + gfx_env_words_(b, at)
+        k = k + 1
+    }
+    efreed = gfx_w_(b, at) as int
+    at = at + 1
+    k = 0
+    while k < efreed {
+        ek = gfx_env_at_(s, gfx_w_(b, at + k))
+        ev, _ = list.get(s.envs, ek)
+        heap.free(ev as *GfxTexture)
+        list.list_remove(s.envs, ek)
+        k = k + 1
+    }
+    at = at + efreed + GFX_ENV_SCENE_WORDS
     s.draws = gfx_w_(b, at) as int
     s.frame = gfx_w_(b, 3)
     s.batches = s.batches + 1
@@ -8193,7 +8426,7 @@ gfx_take_(s: *GfxScene, b: ptr, n: int) {
 
 // gfx.scene(w, h): a scene w x h pixels for the page's batches; its handle.
 sae_gfx_scene(p: *Page, this_val: int, argv: int) -> int {
-    seal except Browser, GFX_DIM_MAX, GFX_SCENES_MAX, GfxScene, arg_int_, gfx_live_, heap, list, quickjs, sae_throw_type_error
+    seal except Browser, GFX_DIM_MAX, GFX_SCENES_MAX, GfxAt, GfxScene, arg_int_, gfx_live_, heap, list, quickjs, sae_throw_type_error
     ctx = p.ctx
     argc = quickjs.arg_count(ctx, argv)
     w = arg_int_(ctx, argv, argc, 0, 0)
@@ -8208,6 +8441,8 @@ sae_gfx_scene(p: *Page, this_val: int, argv: int) -> int {
     s.meshes = list.new()
     s.textures = list.new()
     s.sets = list.new()
+    s.envs = list.new()
+    s.at_ = heap.new(GfxAt) as ptr
     list.add(p.gfx, s as ptr)
     gfx_live_(p.browser as *Browser, s)
     return quickjs.new_int(ctx, s.handle)
@@ -8256,7 +8491,7 @@ sae_gfx_stats(p: *Page, this_val: int, argv: int) -> int {
     }
     drawn = "false"
     if s.pictures > 0 { drawn = "true" }
-    text = "{\"width\": ${s.w}, \"height\": ${s.h}, \"frame\": ${s.frame}, \"batches\": ${s.batches}, \"bytes\": ${s.bytes}, \"meshes\": ${list.size(s.meshes)}, \"vertices\": ${vertices}, \"triangles\": ${triangles}, \"draws\": ${s.draws}, \"sets\": ${list.size(s.sets)}, \"instances\": ${instances}, \"drawn\": ${drawn}, \"pictures\": ${s.pictures}, \"picture_frame\": ${s.pic_frame}, \"draw_ms\": ${s.draw_ms}, \"frame_ms\": ${s.round_ms}}"
+    text = "{\"width\": ${s.w}, \"height\": ${s.h}, \"frame\": ${s.frame}, \"batches\": ${s.batches}, \"bytes\": ${s.bytes}, \"meshes\": ${list.size(s.meshes)}, \"vertices\": ${vertices}, \"triangles\": ${triangles}, \"draws\": ${s.draws}, \"sets\": ${list.size(s.sets)}, \"instances\": ${instances}, \"environments\": ${list.size(s.envs)}, \"drawn\": ${drawn}, \"pictures\": ${s.pictures}, \"picture_frame\": ${s.pic_frame}, \"draw_ms\": ${s.draw_ms}, \"frame_ms\": ${s.round_ms}}"
     o = json_value_(ctx, text)
     ev = quickjs.new_string(ctx, s.dead)
     _e = js_set_(p, o, "error", ev)
@@ -8305,7 +8540,13 @@ sae_gfx_free(p: *Page, this_val: int, argv: int) -> int {
 // kept) and not drawn, and once the picture comes a draw of the latest is
 // asked for, so a page faster than the GPU drops frames, never falls behind.
 //
-// A picture not back within GFX_FRAME_MS is a hung helper: it is killed. A
+// A picture not back within GFX_FRAME_MS is a hung helper: it is killed,
+// but a batch carrying environments (three.js's PMREMs, which the helper
+// makes when it takes the batch, once) earns GFX_ENV_MS more for each, a
+// cube of 256 a side (four times that for 512), till a picture of it or a
+// later frame comes; every scene's pictures wait behind it, and so do the
+// frames sent meanwhile (the writer's own bound is held off as long:
+// gfx.grace). A
 // helper that dies, hangs or breaks the protocol loses every scene it drew
 // (gfx.submit throws why, gfx.stats says it); the browser goes on, and the
 // next gfx.scene starts a new one. With no scene left for GFX_IDLE_MS the
@@ -8314,6 +8555,7 @@ sae_gfx_free(p: *Page, this_val: int, argv: int) -> int {
 const GFX_REFUSED = 0
 const GFX_UNCONTAINED = 2
 const GFX_FRAME_MS = 3000
+const GFX_ENV_MS = 30000           // the time an environment of 256 a side may take to make (Mesa's llvmpipe: about 6 s)
 const GFX_IDLE_MS = 2000
 const GFX_TICK_MS = 4
 const GFX_FLUSH_MS = 25            // how long a tick waits at most for the helper to take a batch
@@ -8384,6 +8626,8 @@ gfx_live_(b: *Browser, s: *GfxScene) {
     s.pic_frame = 0
     s.draw_ms = 0
     s.round_ms = 0
+    s.env_frame = 0
+    s.env_allow = 0
     if b.gfx_mode == GFX_REFUSED || b.gfx_program == "" {
         s.dead = b.gfx_refusal
         return
@@ -8491,6 +8735,19 @@ gfx_tick_(b: *Browser) {
         list.free(b.gfx_out)
         b.gfx_out = list.new()
     } else {
+        // Environments outstanding (a batch carrying them taken by the
+        // helper, no picture of it back yet): the helper reads nothing while
+        // it makes them, so the writer's bound on it waits as the picture's
+        // deadline does (below), which still catches a helper that hangs.
+        envs_allow = 0
+        i = 0
+        while i < list.size(b.gfx_live) {
+            sv, _ = list.get(b.gfx_live, i)
+            es = sv as *GfxScene
+            if es.env_frame > 0 && es.pic_frame < es.env_frame { envs_allow = envs_allow + es.env_allow }
+            i = i + 1
+        }
+        if envs_allow > 0 { gfx.grace(b.gfx, envs_allow) }
         // What the entries queued, in order.
         pmax = gfx_picture_max_(b)
         while list.size(b.gfx_out) > 0 && b.gfx != null {
@@ -8529,13 +8786,22 @@ gfx_tick_(b: *Browser) {
                 gfx.reply_free(r)
             }
         }
-        // A picture not back in time: the helper has hung.
+        // A picture not back in time: the helper has hung. Environments
+        // still being made (any scene's) earn their time.
+        allow = 0
+        i = 0
+        while i < list.size(b.gfx_live) {
+            sv, _ = list.get(b.gfx_live, i)
+            s = sv as *GfxScene
+            if s.env_frame > 0 && s.pic_frame < s.env_frame { allow = allow + s.env_allow }
+            i = i + 1
+        }
         i = 0
         while b.gfx != null && i < list.size(b.gfx_live) {
             sv, _ = list.get(b.gfx_live, i)
             s = sv as *GfxScene
-            if s.inflight == 1 && s.since > 0 && now - s.since > GFX_FRAME_MS {
-                gfx_lost_(b, "gfx: the GPU helper did not draw frame ${s.frame} within ${GFX_FRAME_MS} ms; it was stopped")
+            if s.inflight == 1 && s.since > 0 && now - s.since > GFX_FRAME_MS + allow {
+                gfx_lost_(b, "gfx: the GPU helper did not draw frame ${s.frame} within ${GFX_FRAME_MS + allow} ms; it was stopped")
             }
             i = i + 1
         }
