@@ -218,7 +218,10 @@
 # 0.951.0 (2026-11-28): a tracking move, no new primitive needed and no source change
 # (0.950.0 only changed the FreeBSD release, 0.951.0 only added contrib.xmp setters).
 # Verified: see the commit.
-AE_PIN=0.951.0
+# 0.958.0 (2026-12-01): a tracking move, no new primitive needed and no source change
+# (0.958.0 only makes a typed declaration of a module-level slice var's name in a
+# function store into the global; sae has none). Verified: see the commit.
+AE_PIN=0.958.0
 
 # aeb release. v0.325 is the first tag with what sae needs: b0cc057 gives each
 # aether_source its own object (sae compiles ~170 `module.ae` files), and
