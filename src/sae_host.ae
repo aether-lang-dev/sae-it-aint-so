@@ -7445,9 +7445,10 @@ sae_ui_image(p: *Page, this_val: int, argv: int) -> int {
 // in a build of sae with ae3d (docs/gpu-pages.md, "Binary size").
 //
 // Budgets (provisional, like the rasters'): GFX_SCENES_MAX scenes a page,
-// GFX_DIM_MAX on either side, GFX_MESHES_MAX meshes and GFX_VERTICES_MAX
-// vertices a page over all its scenes, GFX_DRAWS_MAX draws and
-// GFX_BATCH_MAX bytes a batch. Over any is a TypeError saying which, and
+// GFX_DIM_MAX on either side, GFX_MESHES_MAX meshes, GFX_VERTICES_MAX
+// vertices, GFX_SETS_MAX instance sets and GFX_INSTANCES_MAX instances a
+// page over all its scenes, GFX_DRAWS_MAX draws and GFX_BATCH_MAX bytes a
+// batch. Over any is a TypeError saying which, and
 // the batch changes nothing.
 
 const GFX_SCENES_MAX = 4
@@ -7457,7 +7458,7 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 4
+const GFX_VERSION = 5
 const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far
 const GFX_LIGHT_WORDS = 44
 const GFX_LIGHTS_MAX = 8           // a batch's: 4 directional, 2 spot, 2 point and 1 hemisphere at most,
@@ -7467,7 +7468,11 @@ const GFX_POINT_MAX = 2
 const GFX_HEMISPHERE_MAX = 1
 const GFX_SLOTS_MAX = 2
 const GFX_SHADOW_SIDE_MAX = 4096   // a shadow map's width and height
-const GFX_DRAW_WORDS = 46
+const GFX_DRAW_WORDS = 48
+const GFX_SETS_MAX = 256           // a page's live instance sets, over all its scenes
+const GFX_INSTANCES_MAX = 131072   // a page's live instances (three.js's InstancedMesh), over all its scenes
+const GFX_INST_MATRICES = 1        // an instance set's parts: its matrices (16 words an instance),
+const GFX_INST_COLOURS = 2         //   its colours (3)
 const GFX_MATERIALS = 6            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
                                    //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial), 6: its MeshPhongMaterial
 const GFX_SKY = 5
@@ -7488,6 +7493,7 @@ struct GfxScene {
     h: int
     meshes: ptr      // std.list of *GfxMesh
     textures: ptr    // std.list of its live textures' ids, as boxed longs (GfxTexture)
+    sets: ptr        // std.list of *GfxSet, its live instance sets
     frame: long      // the page's count, from its last batch
     draws: int       // in its last batch
     batches: int
@@ -7509,6 +7515,11 @@ struct GfxScene {
 
 struct GfxTexture {
     id: long
+}
+
+struct GfxSet {
+    id: long
+    count: int       // its instances
 }
 
 struct GfxMesh {
@@ -7548,6 +7559,13 @@ gfx_scene_drop_(s: *GfxScene) {
         i = i - 1
     }
     list.free(s.textures)
+    i = list.size(s.sets) - 1
+    while i >= 0 {
+        iv, _ = list.get(s.sets, i)
+        heap.free(iv as *GfxSet)
+        i = i - 1
+    }
+    list.free(s.sets)
     heap.free(s)
 }
 
@@ -7562,6 +7580,52 @@ gfx_page_free_(p: *Page) {
         i = i - 1
     }
     list.free(p.gfx)
+}
+
+// The page's instance sets and instances over all its scenes but `but`.
+gfx_sets_used_(p: *Page, but: *GfxScene) -> (int, int) {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    sets = 0
+    instances = 0
+    n = list.size(p.gfx)
+    i = 0
+    while i < n {
+        sv, _ = list.get(p.gfx, i)
+        s = sv as *GfxScene
+        if s != but {
+            k = 0
+            while k < list.size(s.sets) {
+                iv, _ = list.get(s.sets, k)
+                instances = instances + (iv as *GfxSet).count
+                k = k + 1
+            }
+            sets = sets + list.size(s.sets)
+        }
+        i = i + 1
+    }
+    return sets, instances
+}
+
+gfx_set_at_(s: *GfxScene, id: long) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    k = 0
+    while k < list.size(s.sets) {
+        iv, _ = list.get(s.sets, k)
+        if (iv as *GfxSet).id == id { return k }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+// The words an instance set section at word `at` takes.
+gfx_set_words_(b: ptr, at: int) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    n = gfx_w_(b, at + 1) as int
+    parts = gfx_w_(b, at + 2)
+    size = 3
+    if (parts & (GFX_INST_MATRICES as long)) != 0 { size = size + n * 16 }
+    if (parts & (GFX_INST_COLOURS as long)) != 0 { size = size + n * 3 }
+    return size
 }
 
 // The page's meshes and vertices over all its scenes but `but`.
@@ -7719,6 +7783,7 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
     k = 0
     while k < tfreed {
         if gfx_texture_at_(s, gfx_w_(b, at + k)) < 0 { return "gfx.submit: it frees texture ${gfx_w_(b, at + k)}, which the scene has not" }
+        if gfx_earlier_(b, at, k) { return "gfx.submit: it frees texture ${gfx_w_(b, at + k)} twice" }
         tlive = tlive - 1
         k = k + 1
     }
@@ -7788,6 +7853,7 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
     while k < freed {
         fk = gfx_mesh_at_(s, gfx_w_(b, at + k))
         if fk < 0 { return "gfx.submit: it frees mesh ${gfx_w_(b, at + k)}, which the scene has not" }
+        if gfx_earlier_(b, at, k) { return "gfx.submit: it frees mesh ${gfx_w_(b, at + k)} twice" }
         fv, _ = list.get(s.meshes, fk)
         vertices = vertices - (fv as *GfxMesh).vertices
         live = live - 1
@@ -7796,6 +7862,81 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
     at = at + freed
     if used_meshes + live > GFX_MESHES_MAX { return "gfx.submit: this page's scenes would hold ${used_meshes + live} meshes, over the ${GFX_MESHES_MAX} limit" }
     if used_vertices + vertices > GFX_VERTICES_MAX { return "gfx.submit: this page's scenes would hold ${used_vertices + vertices} vertices, over the ${GFX_VERTICES_MAX} limit" }
+    // The instance sets: a set's matrices and colours (three.js's
+    // InstancedMesh's), kept by the helper till freed; then the sets freed.
+    if at + 1 > words { return "gfx.submit: the batch ends before its instance sets" }
+    used_sets, used_instances = gfx_sets_used_(p, s)
+    lsets = list.size(s.sets)
+    instances = 0 as long
+    k = 0
+    while k < lsets {
+        iv, _ = list.get(s.sets, k)
+        instances = instances + ((iv as *GfxSet).count as long)
+        k = k + 1
+    }
+    isent = gfx_w_(b, at) as int
+    at = at + 1
+    isent_at = at
+    k = 0
+    while k < isent {
+        if at + 3 > words { return "gfx.submit: instance set ${k} runs past the end" }
+        sid = gfx_w_(b, at)
+        sn = gfx_w_(b, at + 1)
+        parts = gfx_w_(b, at + 2)
+        if sid == 0 { return "gfx.submit: instance set ${k} has id 0" }
+        if parts == 0 || parts > ((GFX_INST_MATRICES + GFX_INST_COLOURS) as long) { return "gfx.submit: instance set ${sid}'s parts ${parts}" }
+        if sn < 1 || sn > (GFX_INSTANCES_MAX as long) { return "gfx.submit: instance set ${sid} has ${sn} instances, not 1 to ${GFX_INSTANCES_MAX}" }
+        size = 3 as long
+        if (parts & (GFX_INST_MATRICES as long)) != 0 { size = size + sn * 16 }
+        if (parts & (GFX_INST_COLOURS as long)) != 0 { size = size + sn * 3 }
+        if (at as long) + size > (words as long) { return "gfx.submit: instance set ${sid} runs past the end" }
+        j = isent_at
+        q = 0
+        while q < k {
+            if gfx_w_(b, j) == sid { return "gfx.submit: instance set ${sid} sent twice" }
+            j = j + gfx_set_words_(b, j)
+            q = q + 1
+        }
+        was = 0 as long
+        old = gfx_set_at_(s, sid)
+        if old >= 0 {
+            ov, _ = list.get(s.sets, old)
+            was = (ov as *GfxSet).count as long
+        } else {
+            lsets = lsets + 1
+        }
+        if was != sn && (parts & (GFX_INST_MATRICES as long)) == 0 { return "gfx.submit: instance set ${sid} is new or now has ${sn} instances, and has no matrices" }
+        instances = instances - was + sn
+        at = at + (size as int)
+        k = k + 1
+    }
+    if at + 1 > words { return "gfx.submit: the batch ends before its instance set frees" }
+    ifreed = gfx_w_(b, at) as int
+    at = at + 1
+    ifreed_at = at
+    if (at as long) + (ifreed as long) + 1 > (words as long) { return "gfx.submit: its instance set frees run past the end" }
+    k = 0
+    while k < ifreed {
+        fid = gfx_w_(b, at + k)
+        fk = gfx_set_at_(s, fid)
+        if fk < 0 { return "gfx.submit: it frees instance set ${fid}, which the scene has not" }
+        if gfx_earlier_(b, at, k) { return "gfx.submit: it frees instance set ${fid} twice" }
+        fv, _ = list.get(s.sets, fk)
+        gone = (fv as *GfxSet).count as long
+        j = isent_at
+        q = 0
+        while q < isent {
+            if gfx_w_(b, j) == fid { gone = gfx_w_(b, j + 1) }
+            j = j + gfx_set_words_(b, j)
+            q = q + 1
+        }
+        instances = instances - gone
+        lsets = lsets - 1
+        k = k + 1
+    }
+    at = at + ifreed
+    if used_sets + lsets > GFX_SETS_MAX { return "gfx.submit: this page's scenes would hold ${used_sets + lsets} instance sets, over the ${GFX_SETS_MAX} limit" }
+    if (used_instances as long) + instances > (GFX_INSTANCES_MAX as long) { return "gfx.submit: this page's scenes would hold ${(used_instances as long) + instances} instances, over the ${GFX_INSTANCES_MAX} limit" }
     draws = gfx_w_(b, at)
     at = at + 1
     if draws > (GFX_DRAWS_MAX as long) { return "gfx.submit: ${draws} draws, over the ${GFX_DRAWS_MAX} limit a batch" }
@@ -7870,9 +8011,51 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
             if coloured { return "gfx.submit: draw ${k} asks mesh ${id} for an alpha map's uv, which its colours take" }
             if !gfx_texture_named_(s, b, tsent_at, tsent, tfreed_at, tfreed, amap) { return "gfx.submit: draw ${k} names texture ${amap}, which the scene has not" }
         }
+        iset = gfx_w_(b, d + 46)
+        drawn = gfx_w_(b, d + 47)
+        if iset == 0 {
+            if drawn != 0 { return "gfx.submit: draw ${k} draws ${drawn} instances of no instance set" }
+        } else {
+            have = gfx_set_named_(s, b, isent_at, isent, ifreed_at, ifreed, iset)
+            if have < 0 { return "gfx.submit: draw ${k} names instance set ${iset}, which the scene has not" }
+            if drawn > have { return "gfx.submit: draw ${k} draws ${drawn} of instance set ${iset}'s ${have} instances" }
+            if material == (GFX_SKY as long) || lined { return "gfx.submit: draw ${k} is instanced, which material ${material} and lines are not" }
+        }
         k = k + 1
     }
     return ""
+}
+
+// Whether the word at `at + k` is one of the `k` before it: an id freed
+// twice in one batch.
+gfx_earlier_(b: ptr, at: int, k: int) -> bool {
+    q = 0
+    while q < k {
+        if gfx_w_(b, at + q) == gfx_w_(b, at + k) { return true }
+        q = q + 1
+    }
+    return false
+}
+
+// The instances of set `id` a draw may draw: sent in this batch, or live in
+// the scene and not freed by it; -1 for neither.
+gfx_set_named_(s: *GfxScene, b: ptr, isent_at: int, isent: int, ifreed_at: int, ifreed: int, id: long) -> long {
+    j = isent_at
+    q = 0
+    while q < isent {
+        if gfx_w_(b, j) == id { return gfx_w_(b, j + 1) }
+        j = j + gfx_set_words_(b, j)
+        q = q + 1
+    }
+    sk = gfx_set_at_(s, id)
+    if sk < 0 { return 0 - 1 }
+    q = 0
+    while q < ifreed {
+        if gfx_w_(b, ifreed_at + q) == id { return 0 - 1 }
+        q = q + 1
+    }
+    sv, _ = list.get(s.sets, sk)
+    return (sv as *GfxSet).count as long
 }
 
 // Whether texture `id` is sent in this batch, or live in the scene and not
@@ -7972,6 +8155,36 @@ gfx_take_(s: *GfxScene, b: ptr, n: int) {
         k = k + 1
     }
     at = at + freed
+    isent = gfx_w_(b, at) as int
+    at = at + 1
+    k = 0
+    while k < isent {
+        sid = gfx_w_(b, at)
+        sk = gfx_set_at_(s, sid)
+        st = null as *GfxSet
+        if sk >= 0 {
+            sv, _ = list.get(s.sets, sk)
+            st = sv as *GfxSet
+        } else {
+            st = heap.new(GfxSet)
+            st.id = sid
+            list.add(s.sets, st as ptr)
+        }
+        st.count = gfx_w_(b, at + 1) as int
+        at = at + gfx_set_words_(b, at)
+        k = k + 1
+    }
+    ifreed = gfx_w_(b, at) as int
+    at = at + 1
+    k = 0
+    while k < ifreed {
+        ik = gfx_set_at_(s, gfx_w_(b, at + k))
+        iv, _ = list.get(s.sets, ik)
+        heap.free(iv as *GfxSet)
+        list.list_remove(s.sets, ik)
+        k = k + 1
+    }
+    at = at + ifreed
     s.draws = gfx_w_(b, at) as int
     s.frame = gfx_w_(b, 3)
     s.batches = s.batches + 1
@@ -7994,6 +8207,7 @@ sae_gfx_scene(p: *Page, this_val: int, argv: int) -> int {
     s.h = h
     s.meshes = list.new()
     s.textures = list.new()
+    s.sets = list.new()
     list.add(p.gfx, s as ptr)
     gfx_live_(p.browser as *Browser, s)
     return quickjs.new_int(ctx, s.handle)
@@ -8018,7 +8232,7 @@ sae_gfx_submit(p: *Page, this_val: int, argv: int) -> int {
 
 // gfx.stats(scene): what the scene holds and what its last batch said.
 sae_gfx_stats(p: *Page, this_val: int, argv: int) -> int {
-    seal except GfxMesh, arg_int_, gfx_scene_of_, js_set_, json_value_, list, quickjs, sae_throw_type_error
+    seal except GfxMesh, GfxSet, arg_int_, gfx_scene_of_, js_set_, json_value_, list, quickjs, sae_throw_type_error
     ctx = p.ctx
     argc = quickjs.arg_count(ctx, argv)
     s = gfx_scene_of_(p, arg_int_(ctx, argv, argc, 0, 0))
@@ -8033,9 +8247,16 @@ sae_gfx_stats(p: *Page, this_val: int, argv: int) -> int {
         triangles = triangles + m.triangles
         k = k + 1
     }
+    instances = 0
+    k = 0
+    while k < list.size(s.sets) {
+        iv, _ = list.get(s.sets, k)
+        instances = instances + (iv as *GfxSet).count
+        k = k + 1
+    }
     drawn = "false"
     if s.pictures > 0 { drawn = "true" }
-    text = "{\"width\": ${s.w}, \"height\": ${s.h}, \"frame\": ${s.frame}, \"batches\": ${s.batches}, \"bytes\": ${s.bytes}, \"meshes\": ${list.size(s.meshes)}, \"vertices\": ${vertices}, \"triangles\": ${triangles}, \"draws\": ${s.draws}, \"drawn\": ${drawn}, \"pictures\": ${s.pictures}, \"picture_frame\": ${s.pic_frame}, \"draw_ms\": ${s.draw_ms}, \"frame_ms\": ${s.round_ms}}"
+    text = "{\"width\": ${s.w}, \"height\": ${s.h}, \"frame\": ${s.frame}, \"batches\": ${s.batches}, \"bytes\": ${s.bytes}, \"meshes\": ${list.size(s.meshes)}, \"vertices\": ${vertices}, \"triangles\": ${triangles}, \"draws\": ${s.draws}, \"sets\": ${list.size(s.sets)}, \"instances\": ${instances}, \"drawn\": ${drawn}, \"pictures\": ${s.pictures}, \"picture_frame\": ${s.pic_frame}, \"draw_ms\": ${s.draw_ms}, \"frame_ms\": ${s.round_ms}}"
     o = json_value_(ctx, text)
     ev = quickjs.new_string(ctx, s.dead)
     _e = js_set_(p, o, "error", ev)
@@ -8095,6 +8316,7 @@ const GFX_UNCONTAINED = 2
 const GFX_FRAME_MS = 3000
 const GFX_IDLE_MS = 2000
 const GFX_TICK_MS = 4
+const GFX_FLUSH_MS = 25            // how long a tick waits at most for the helper to take a batch
 const GFX_REPLIES_PER_TICK = 16
 
 // The helper is found, and how it may run decided, once at start (it reads
@@ -8277,6 +8499,14 @@ gfx_tick_(b: *Browser) {
             list.list_remove(b.gfx_out, 0)
             serr = gfx.send_frame(b.gfx, f, pmax)
             if serr != "" { gfx_lost_(b, serr) }
+        }
+        // A batch is often more than the socket holds (10,000 instances'
+        // matrices are 640 KB), and a page whose frames take long ticks
+        // seldom: each tick waits a little for the helper to take what is
+        // queued, or the batches would pile up behind one another.
+        if b.gfx != null {
+            ferr = gfx.flush(b.gfx, GFX_FLUSH_MS)
+            if ferr != "" { gfx_lost_(b, ferr) }
         }
         i = 0
         while b.gfx != null && i < list.size(b.gfx_live) {

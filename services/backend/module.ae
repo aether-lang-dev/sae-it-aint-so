@@ -51,7 +51,7 @@ import std.json
 import std.sandbox
 import services.frames
 
-exports (start, start_wslc, start_socket, start_socket_env, socket, alive, why, call, send_frame, set_max_frame, poll, kill, stop, excerpt, MAX_FRAME)
+exports (start, start_wslc, start_socket, start_socket_env, socket, alive, why, call, send_frame, flush, set_max_frame, poll, kill, stop, excerpt, MAX_FRAME)
 
 // The largest frame either side may send. A header announcing more is an
 // error, and the channel is closed.
@@ -300,6 +300,18 @@ send_frame(h: ptr, data: string) -> string {
     if alive(h) == 0 { return why(h) }
     b = h as *Backend
     if frames.put(b.out, data) != "" {
+        written_lost_(b)
+        return b.why
+    }
+    return ""
+}
+
+// What send_frame queued, written as the child takes it, waiting up to `ms`
+// in all for it to take more (frames.flush): "" or why it has gone.
+flush(h: ptr, ms: int) -> string {
+    if alive(h) == 0 { return why(h) }
+    b = h as *Backend
+    if frames.flush(b.out, ms) != "" {
         written_lost_(b)
         return b.why
     }

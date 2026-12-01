@@ -9,23 +9,28 @@ const { text, btn } = ui;
 text("gfx");
 
 // A cube of 8 corners and 12 triangles as mesh `id`, drawn `draws` times,
-// in ae3d.batch's layout (version 4, 32-bit words; with `lines` a line, its
+// in ae3d.batch's layout (version 5, 32-bit words; with `lines` a line, its
 // mesh's indices a pair, drawn by `material`): with `lit`, under an
 // ambient and a directional light, the mesh coloured when `coloured`, its
 // draws three.js's MeshStandardMaterial asking for the mesh's colours; with
 // `texture`, a texture of those bytes (id 5) sent, and with `map` the draws'
-// map (MeshBasicMaterial when not lit).
-type Opts = { id?: number; magic?: number; lit?: boolean; coloured?: boolean; texture?: Uint8Array; map?: number; lines?: boolean; material?: number };
+// map (MeshBasicMaterial when not lit); with `instances`, instance set 4 of
+// that many sent (its `parts`, 1 matrices and 2 colours, both by default),
+// and each draw one of `drawn` instances of set `set` (4 by default).
+type Opts = { id?: number; magic?: number; lit?: boolean; coloured?: boolean; texture?: Uint8Array; map?: number; lines?: boolean; material?: number;
+  instances?: number; parts?: number; drawn?: number; set?: number };
 function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): Uint8Array {
   const { id = 1, magic = 0x31424541, lit = false, coloured = lit, texture, map = 0 } = o;
   const v = 8, ix = 36, lights = lit ? 2 : 0;
   const tw = texture ? 3 + ((texture.length + 3) >> 2) : 0;
   const lineMesh = o.lines ?? false, lv = 2, lix = 2;
   const meshWords = lineMesh ? 4 + lv * 8 + lix : 4 + v * 8 + (coloured ? v * 3 : 0) + ix;
-  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + draws * 46;
+  const n = o.instances ?? 0, parts = o.parts ?? 3, drawn = o.drawn ?? 0;
+  const setWords = n ? 3 + (parts & 1 ? n * 16 : 0) + (parts & 2 ? n * 3 : 0) : 0;
+  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + draws * 48;
   const buf = new ArrayBuffer(words * 4);
   const u = new Uint32Array(buf), f = new Float32Array(buf);
-  u[0] = magic; u[1] = 4; u[2] = words; u[3] = frame;
+  u[0] = magic; u[1] = 5; u[2] = words; u[3] = frame;
   for (let i = 0; i < 4; i++) { f[4 + i * 5] = 1; f[20 + i * 5] = 1; }   // view and lens: identity
   f[39] = 1;
   f[41] = 1; f[46] = 1; f[47] = 2;   // no tone mapping, exposure 1; no fog
@@ -60,6 +65,13 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     for (const t of tri) u[at++] = t;
   }
   u[at++] = 0;          // frees
+  u[at++] = n ? 1 : 0;  // instance sets
+  if (n) {
+    u[at++] = 4; u[at++] = n; u[at++] = parts;
+    if (parts & 1) { for (let i = 0; i < n; i++) { f[at] = 1; f[at + 5] = 1; f[at + 10] = 1; f[at + 12] = i; f[at + 15] = 1; at += 16; } }
+    if (parts & 2) { for (let i = 0; i < n * 3; i++) f[at + i] = 0.5; at += n * 3; }
+  }
+  u[at++] = 0;          // instance sets freed
   u[at++] = draws;
   for (let d = 0; d < draws; d++) {
     u[at] = id; u[at + 1] = o.material ?? (lit ? 2 : map ? 3 : 1); u[at + 2] = lit ? 2 : 0; f[at + 3] = 1;
@@ -68,7 +80,8 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     if (lit || map) { f[at + 20] = 1; f[at + 21] = 1; f[at + 22] = 1; f[at + 23] = 1; }   // white, roughness 1
     u[at + 28] = map; f[at + 29] = 1; f[at + 33] = 1;    // the map, its uv matrix the identity
     f[at + 39] = 1; f[at + 43] = 1;                      // no alpha map, its uv matrix the identity; no alpha test
-    at += 46;
+    if (drawn) { u[at + 46] = o.set ?? 4; u[at + 47] = drawn; }   // instanced
+    at += 48;
   }
   return new Uint8Array(buf);
 }
@@ -118,6 +131,21 @@ const gif = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 255, 
 refused("a map of a texture it has not", () => gfx.submit(scene, batch(3, false, 1, { map: 5 })));
 refused("a map on a coloured mesh", () => gfx.submit(scene, batch(3, true, 1, { lit: true, texture: gif, map: 5 })));
 refused("the sky with a map", () => gfx.submit(scene, batch(3, true, 1, { texture: gif, map: 5, material: 5 })));
+// Instances (three.js's InstancedMesh): set 4 of four, drawn whole, then
+// three of them with the set kept; and the refusals instances earn.
+const sets = (s: { sets: number; instances: number }) => `sets ${s.sets}, instances ${s.instances}`;
+const inst = gfx.scene(64, 64);
+gfx.submit(inst, batch(1, true, 1, { instances: 4, drawn: 4 }));
+print(`gfx instanced ${line(gfx.stats(inst))}, ${sets(gfx.stats(inst))}`);
+gfx.submit(inst, batch(2, false, 1, { drawn: 3 }));
+print(`gfx instanced, the set kept ${line(gfx.stats(inst))}, ${sets(gfx.stats(inst))}`);
+refused("more instances drawn than the set has", () => gfx.submit(inst, batch(3, false, 1, { drawn: 5 })));
+refused("a set of a new count without its matrices", () => gfx.submit(inst, batch(3, false, 1, { instances: 5, parts: 2, drawn: 5 })));
+refused("a draw of an instance set it has not", () => gfx.submit(inst, batch(3, false, 1, { set: 9, drawn: 1 })));
+refused("the sky instanced", () => gfx.submit(inst, batch(3, false, 1, { material: 5, drawn: 1 })));
+refused("instances over the page's limit", () => gfx.submit(inst, batch(3, false, 1, { instances: 131073, parts: 1, drawn: 1 })));
+print(`gfx instanced, after the refusals ${line(gfx.stats(inst))}, ${sets(gfx.stats(inst))}`);
+gfx.free(inst);
 print(`gfx after the refusals ${line(gfx.stats(scene))}`);
 const textured = gfx.scene(64, 64);
 gfx.submit(textured, batch(1, true, 1, { texture: gif, map: 5 }));

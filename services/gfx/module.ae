@@ -26,7 +26,7 @@ import std.mem
 import std.bytes (string_from_ptr)
 import services.backend
 
-exports (start, alive, why, hello, probe, open, submit_frame, send_frame, draw, free_scene, bye, poll, kill,
+exports (start, alive, why, hello, probe, open, submit_frame, send_frame, flush, draw, free_scene, bye, poll, kill,
          stop, reply_op, reply_id, reply_frame, reply_w, reply_h, reply_ms, reply_text, reply_pixels,
          reply_free, grants_linux, PROTOCOL, ENV_NAMES)
 
@@ -170,6 +170,15 @@ send_frame(h: ptr, frame: string, picture_max: int) -> string {
     }
     err = backend.send_frame(g.be, frame)
     if err != "" { return why(h) }
+    return ""
+}
+
+// What send_frame queued, written as the helper takes it, waiting up to
+// `ms` in all (backend.flush): "" or why it has gone.
+flush(h: ptr, ms: int) -> string {
+    if alive(h) == 0 { return why(h) }
+    g = h as *Gfx
+    if backend.flush(g.be, ms) != "" { return why(h) }
     return ""
 }
 

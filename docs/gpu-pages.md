@@ -7,7 +7,11 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 4: point lights, their shadows each a cube
+`ae3d.batch` layout (version 5: instanced draws, three.js's InstancedMesh:
+instance sets of matrices and colours the helper keeps till freed, a draw
+of some of a set's instances, its draws grown to 48 words, with a page's
+live instance sets and instances held to GFX_SETS_MAX and
+GFX_INSTANCES_MAX; version 4: point lights, their shadows each a cube
 of six faces in one map, three.js's MeshPhongMaterial, alpha maps and
 alpha tests (in the shadow maps too), and textures magnified to the
 nearest texel, its draws grown to 46 words; version 3, aether-lang-dev/ae3d#1110: textures, sent as
@@ -31,8 +35,9 @@ loaded by its own GLTFLoader (the page fetches the model with
 `res.bytes()`), matching three.js's own WebGLRenderer's picture of the same
 pose to a median of 0/255 (`sae-port/horse/spec_horse.ae`), as do the
 textured crate, the spot light example (Lucy, a projected map, a PCF
-shadow) and the hemisphere light example (the flamingo, its shadow, the fog
-and the sky), each in `sae-port/`. Still open: containment of the helper (a
+shadow), the hemisphere light example (the flamingo, its shadow, the fog
+and the sky), the point light example and the dynamic instancing example
+(10,000 boxes, their matrices sent every frame), each in `sae-port/`. Still open: containment of the helper (a
 process sandbox that can hold a GL driver), Vulkan or Metal, and whether the
 builder API is wanted beside the batch.
 

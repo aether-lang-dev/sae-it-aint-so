@@ -31,7 +31,7 @@ import std.list
 import std.string
 import std.time (now_ms)
 
-exports (read, excerpt, writer, put, put_fd, pump, stalled, close_writer, OK, EOF, BROKE, FAILED, WRITE_MS)
+exports (read, excerpt, writer, put, put_fd, pump, flush, stalled, close_writer, OK, EOF, BROKE, FAILED, WRITE_MS)
 
 // read's outcomes.
 const OK = 0       // (data, OK, "")
@@ -279,6 +279,28 @@ pump(h: ptr) -> string {
         fail_(w, "a frame waited ${WRITE_MS / 1000} s and was not taken (${left} bytes waiting)", 1)
     }
     return w.why
+}
+
+// pump, and while bytes are still waiting, wait up to `ms` in all for the
+// peer to take more and pump again: for an owner whose ticks are far apart
+// (a page whose frames take long) and whose frames are large, so a tick
+// moves more than one socket buffer's worth. "" or pump's reasons.
+flush(h: ptr, ms: int) -> string {
+    w = h as *Writer
+    deadline = now_ms() + (ms as long)
+    err = pump(h)
+    while err == "" && w.fw != null && ((w.queued as long) + ipc.frame_writer_pending(w.fw) > 0 || w.fd_now >= 0) {
+        left = deadline - now_ms()
+        if left <= 0 { return "" }
+        room, rerr = ipc.wait_writable(w.fd, left as int)
+        if rerr != "" {
+            fail_(w, rerr, 0)
+            return w.why
+        }
+        if room == 0 { return "" }
+        err = pump(h)
+    }
+    return err
 }
 
 // 1 when the writer failed because the peer stopped reading.
