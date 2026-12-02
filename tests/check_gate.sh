@@ -110,8 +110,15 @@ done
 # callers(N): the top-level functions (sorted, space separated) that call N( in
 # src/sae_host.ae, outside comments and definition lines.
 callers() {
+    # A `when defined(X) { ... }` block holds definitions one level in
+    # (accelerator routes' route_global_): inside one, a line four spaces in
+    # that opens a function is a definition too, or a call there is pinned on
+    # the last top-level function above the block.
     awk -v N="$1" '
+        /^when defined\(/ { inwhen = 1; next }
+        inwhen && /^}/ { inwhen = 0; next }
         /^[a-z_A-Z0-9]+\(/ { split($0, a, "("); fn = a[1] }
+        inwhen && /^    [a-z_A-Z0-9]+\(.*\{[ \t]*$/ { split(substr($0, 5), a, "("); fn = a[1]; next }
         /^[ \t]*\/\// { next }
         /^[a-z_A-Z0-9]+\(/ { next }
         index($0, N "(") { print fn }
@@ -128,7 +135,9 @@ expect_callers() {   # expect_callers <name> <allowed callers, sorted, space sep
 expect_callers reg_ "api patch"
 expect_callers glob_fn_ "global_fn"
 expect_callers host_fn_ "glob_fn_ held_fn loader_fn reg_"
-expect_callers js_set_global_ "gate_space_ glob_fn_"
+# route_global_: accelerator routes' two internal globals, compiled only in a
+# build made with SAE_ACCEL_ROUTES (docs/accelerator-routes.md).
+expect_callers js_set_global_ "gate_space_ glob_fn_ route_global_"
 expect_callers quickjs.set_global "js_set_global_"
 expect_callers quickjs.function "host_fn_"
 expect_callers js_eval_ "ae_register_ engine_eval_ http_helpers_ js_wrapper sqlite_fns_for_ worker_run_"

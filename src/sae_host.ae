@@ -15245,7 +15245,7 @@ gate_spec_(g: *Gate) {
     // gfx: 3D scenes a page describes and ae3d draws (docs/gpu-pages.md): a
     // batch a frame in ae3d.batch's layout, as three.js's AeRenderer writes it.
     space(g, "gfx", WHEN_ALWAYS, "") {
-        reach("GFX_DIM_MAX, GFX_SCENES_MAX, GfxMesh, GfxScene, gfx_refusal_")
+        reach("GFX_DIM_MAX, GFX_SCENES_MAX, GfxAt, GfxMesh, GfxScene, GfxSet, gfx_refusal_")
         reach("gfx_scene_drop_, gfx_scene_of_, gfx_take_, heap")
         reach("Browser, gfx_live_, gfx_queue_batch_, gfx_unlive_, js_set_")
         reach("vg, vg_scene_open_, vg_shape_done_, vg_top_, raster_give_back_")
