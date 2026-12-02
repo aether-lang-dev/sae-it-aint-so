@@ -7461,7 +7461,7 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 7
+const GFX_VERSION = 8
 const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far
 const GFX_LIGHT_WORDS = 44
 const GFX_LIGHTS_MAX = 8           // a batch's: 4 directional, 2 spot, 2 point and 1 hemisphere at most,
@@ -7498,13 +7498,19 @@ const GFX_TEXTURES_MAX = 64        // a scene's live textures
 const GFX_TEXTURE_FLAGS = 255      // a texture's flags: 1 its colours are sRGB, 2 read without mipmaps, 4 magnified to the nearest texel,
                                    //   8 read flipped (flipY false), 16 an Ultra HDR image, 32 kept as half floats (with 16),
                                    //   64, 128 held at its edges across, up
-const GFX_FLAGS = 127              // 1 both sides, 2 the mesh's colours, 4 its back side only, 8 casts shadows,
-                                   //   16 receives them, 32 not tone mapped, 64 not fogged
+const GFX_FLAGS = 511              // 1 both sides, 2 the mesh's colours, 4 its back side only, 8 casts shadows,
+                                   //   16 receives them, 32 not tone mapped, 64 not fogged, 128 blended over
+                                   //   (three.js's NormalBlending), 256 added (its AdditiveBlending)
+const GFX_NORMAL_BLENDING = 128
+const GFX_ADDITIVE_BLENDING = 256
 const GFX_MESH_COLOURS = 2         // a draw's flag: its mesh's colours
 const GFX_CASTS = 8                // a draw's flag: it casts shadows
 const GFX_RECEIVES = 16            // a draw's flag: it receives them
 const GFX_COLOURS = 1              // a mesh's attribute: it has colours
 const GFX_LINES = 2                // a mesh's attribute: its indices are pairs, a line each
+const GFX_POINTS = 4               // a mesh's attribute: each vertex a point (three.js's Points), not indexed
+const GFX_BARE = 8                 // a mesh's attribute: no normals or uv sent
+const GFX_ATTRIBUTES = 15
 
 struct GfxScene {
     handle: int
@@ -7570,6 +7576,7 @@ struct GfxMesh {
     triangles: int
     colours: int     // 1: it has colours
     lines: int       // 1: it is lines
+    points: int      // 1: it is points
 }
 
 gfx_scene_of_(p: *Page, h: int) -> *GfxScene {
@@ -7755,6 +7762,7 @@ gfx_mesh_words_(b: ptr, at: int) -> int {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     v = gfx_w_(b, at + 1) as int
     size = 4 + v * 8 + (gfx_w_(b, at + 2) as int)
+    if (gfx_w_(b, at + 3) & (GFX_BARE as long)) != 0 { size = size - v * 5 }
     if (gfx_w_(b, at + 3) & (GFX_COLOURS as long)) != 0 { size = size + v * 3 }
     return size
 }
@@ -7898,6 +7906,7 @@ gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
     found = false
     coloured = false
     lined = false
+    pointed = false
     j = x.sent_at
     q = 0
     while q < x.sent && !found {
@@ -7905,6 +7914,7 @@ gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
             found = true
             coloured = (gfx_w_(b, j + 3) & (GFX_COLOURS as long)) != 0
             lined = (gfx_w_(b, j + 3) & (GFX_LINES as long)) != 0
+            pointed = (gfx_w_(b, j + 3) & (GFX_POINTS as long)) != 0
         }
         j = j + gfx_mesh_words_(b, j)
         q = q + 1
@@ -7920,14 +7930,26 @@ gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
         mv, _ = list.get(s.meshes, mk)
         coloured = (mv as *GfxMesh).colours == 1
         lined = (mv as *GfxMesh).lines == 1
+        pointed = (mv as *GfxMesh).points == 1
     }
     if !found { return "${what} names mesh ${id}, which the scene has not" }
     material = gfx_w_(b, d + 1)
     if material < 1 || material > (GFX_MATERIALS as long) { return "${what}'s material ${material} is not one there is" }
     flags = gfx_w_(b, d + 2)
-    if flags > (GFX_FLAGS as long) || (flags & 5) == 5 { return "${what}'s flags ${flags}" }
+    if flags > (GFX_FLAGS as long) || (flags & 5) == 5 || (flags & 384) == 384 { return "${what}'s flags ${flags}" }
+    if (flags & (GFX_ADDITIVE_BLENDING as long)) != 0 && material != (GFX_BASIC as long) { return "${what} adds with material ${material}; only the basic adds" }
     if lined && (material != (GFX_BASIC as long) || (flags & (GFX_CASTS as long)) != 0) {
         return "${what} draws mesh ${id}'s lines with material ${material} or casting a shadow; lines are basic and cast none"
+    }
+    if pointed {
+        // Points: the basic material, no maps, no shadow, not instanced; the
+        // size and scale (the roughness's and metalness's words) numbers.
+        if material != (GFX_BASIC as long) || (flags & (GFX_CASTS as long)) != 0 || gfx_w_(b, d + 28) != 0 || gfx_w_(b, d + 38) != 0 || gfx_w_(b, d + 46) != 0 {
+            return "${what} draws mesh ${id}'s points with material ${material}, a map, a shadow or instances; points are basic and have none"
+        }
+        size = mem.get_float32(b, (d + 23) * 4)
+        scale = mem.get_float32(b, (d + 24) * 4)
+        if !(size >= 0.0 && size <= 4096.0) || !(scale >= 0.0 && scale <= 65536.0) { return "${what}'s point size or scale is not a number in range" }
     }
     if (flags & (GFX_MESH_COLOURS as long)) != 0 {
         if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "${what} asks for its mesh's colours, which its material does not take" }
@@ -8089,16 +8111,22 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         ix = gfx_w_(b, at + 2)
         attrs = gfx_w_(b, at + 3)
         if id == 0 { return "gfx.submit: mesh ${k} has id 0" }
-        if attrs > ((GFX_COLOURS + GFX_LINES) as long) { return "gfx.submit: mesh ${id}'s attributes ${attrs}" }
+        if attrs > (GFX_ATTRIBUTES as long) || (attrs & 6) == 6 { return "gfx.submit: mesh ${id}'s attributes ${attrs}" }
         per = 3 as long
         shape = "triangles"
         if (attrs & (GFX_LINES as long)) != 0 {
             per = 2
             shape = "lines"
         }
+        if (attrs & (GFX_POINTS as long)) != 0 {
+            per = 1
+            shape = "points"
+            if ix != 0 { return "gfx.submit: mesh ${id}'s points are indexed; points are not" }
+        }
         if v < per || v > (GFX_VERTICES_MAX as long) { return "gfx.submit: mesh ${id} has ${v} vertices" }
         if ix % per != 0 || ix > (GFX_VERTICES_MAX as long) * 6 || (ix == 0 && v % per != 0) { return "gfx.submit: mesh ${id}'s ${ix} indices are not whole ${shape}" }
         size = 4 + v * 8 + ix
+        if (attrs & (GFX_BARE as long)) != 0 { size = size - v * 5 }
         if (attrs & (GFX_COLOURS as long)) != 0 { size = size + v * 3 }
         if (at as long) + size > (words as long) { return "gfx.submit: mesh ${id} runs past the end" }
         base = at + (size - ix) as int
@@ -8306,6 +8334,7 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
             dwhy = gfx_draw_refusal_(s, b, d, "gfx.submit: environment ${eid}'s draw ${q}")
             if dwhy != "" { return dwhy }
             if (gfx_w_(b, d + 2) & ((GFX_CASTS + GFX_RECEIVES) as long)) != 0 { return "gfx.submit: environment ${eid}'s draw ${q} casts or receives a shadow" }
+            if (gfx_w_(b, d + 2) & (GFX_ADDITIVE_BLENDING as long)) != 0 { return "gfx.submit: environment ${eid}'s draw ${q} adds; an environment's draws do not" }
             q = q + 1
         }
         at = d_at + 1 + (ed as int) * GFX_DRAW_WORDS
@@ -8508,10 +8537,12 @@ gfx_take_(s: *GfxScene, b: ptr, n: int) {
         m.colours = (gfx_w_(b, at + 3) & (GFX_COLOURS as long)) as int
         m.lines = 0
         if (gfx_w_(b, at + 3) & (GFX_LINES as long)) != 0 { m.lines = 1 }
+        m.points = 0
+        if (gfx_w_(b, at + 3) & (GFX_POINTS as long)) != 0 { m.points = 1 }
         ix = gfx_w_(b, at + 2) as int
         if ix == 0 { ix = m.vertices }
         m.triangles = ix / 3
-        if m.lines == 1 { m.triangles = 0 }
+        if m.lines == 1 || m.points == 1 { m.triangles = 0 }
         at = at + gfx_mesh_words_(b, at)
         k = k + 1
     }

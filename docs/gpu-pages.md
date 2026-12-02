@@ -7,7 +7,12 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 7, on ae3d main since aether-lang-dev/ae3d#1220:
+`ae3d.batch` layout (version 8, ae3d PR `feat/batch-points`: three.js's
+Points, each vertex a square of its size in pixels, attenuated or not;
+bare meshes, no normals or uv sent, a line's or a point's, so a
+geometry's drawRange goes as the part drawn; a draw blended over what is
+there (NormalBlending) or added to it (AdditiveBlending, which the helper
+draws on a float layer first); version 7, on ae3d main since aether-lang-dev/ae3d#1220:
 a draw's
 normal, roughness, metalness, occlusion and emissive maps, three.js's
 MeshStandardMaterial as GLTFLoader makes it, its draws grown to 86 words;
