@@ -395,7 +395,9 @@ main() {
             } else if arg1 == "--seeks" {
                 if kind != "raw" && str_of_(e, "seek") != "" { io.stdout_write("${str_of_(e, "seek")}:${space}\n") }
             } else if arg1 == "--always" {
-                if str_of_(e, "when") == "always" && kind != "patch" && kind != "held" && kind != "raw" {
+                // an internal global (a build with accelerator routes' two) is not
+                // part of every page's documented surface
+                if str_of_(e, "when") == "always" && kind != "patch" && kind != "held" && kind != "raw" && int_of_(e, "internal") == 0 {
                     if kind == "global" || kind == "provided_global" || kind == "provided_class" { io.stdout_write("${name}\n") } else { io.stdout_write("${space}\n") }
                 }
             } else if kind == "raw" && expect_mode != "" {

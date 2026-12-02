@@ -46,6 +46,13 @@ import services.sqlite
 import services.stdlib
 import natives
 import contrib.quickjs
+// Accelerator routes (docs/accelerator-routes.md): only in a build made with
+// SAE_ACCEL_ROUTES (build.sh passes -D SAE_ACCEL_ROUTES). In any other build
+// the module, its C and the route table are not compiled at all, and no page
+// has __ae_route or __ae_kernel.
+when defined(SAE_ACCEL_ROUTES) {
+    import accel
+}
 // wave1/aevg: the scene record and the grammar modules its surface reaches.
 import aevg
 import aevg (AeModel, AeScene, AeRec, K_SCENE, K_GROUP, K_SHAPE, K_TEXT)
@@ -208,6 +215,7 @@ struct Browser {
     workers: ptr
     worker_timer: int
     worker_time_ms: int   // a worker entry's limit (SAE_WORKER_TIME_MS), read once
+    accel_mode: int  // a build with accelerator routes only: ACCEL_ROUTES_OFF and ACCEL_STATS from the flags; 0 elsewhere
 }
 
 // The clocks pages read (Date.now, new Date(), performance.now): real, or
@@ -248,6 +256,7 @@ struct Page {
     ctx: ptr         // the page's contrib.quickjs runtime
     browser: ptr     // *Browser
     url: string
+    accel: ptr       // a build with accelerator routes only: the page's routes (accel.state_new), owned by its runtime; null elsewhere
     stack: ptr       // handles, STACK_MAX ints
     depth: int
     ui_ns: long      // time spent inside ui builders (excludes nested page blocks)
@@ -13684,6 +13693,71 @@ internal(_ctx: ptr) {
     e.internal = 1
 }
 
+// Accelerator routes (docs/accelerator-routes.md), in a build made with
+// SAE_ACCEL_ROUTES only: in any other build none of this is compiled, the
+// spec names neither global, and no page has them.
+when defined(SAE_ACCEL_ROUTES) {
+    const ACCEL_ROUTES_OFF = 1   // --no-accel-routes: every call falls back (conformance runs)
+    const ACCEL_STATS = 2        // --accel-stats: each route's counts to stderr when its page goes
+
+    // The flags, read once at start.
+    routes_mode_() -> int {
+        mode = 0
+        k = 2
+        while k < os.args_count() {
+            if os.args_get(k) == "--no-accel-routes" { mode = mode | ACCEL_ROUTES_OFF }
+            if os.args_get(k) == "--accel-stats" { mode = mode | ACCEL_STATS }
+            k = k + 1
+        }
+        return mode
+    }
+
+    // A global of the page whose body is the dispatcher's C (accel.ROUTE:
+    // __ae_route, accel.KERNEL: __ae_kernel), a raw host function: it reads
+    // the call's own values, checks them, and runs the route table's
+    // native code, or falls back to the page's JavaScript. It reaches
+    // nothing but the values the page hands it and the arrays they hold.
+    route_global(_ctx: @keep ptr, g: *Gate, name: string, which: int, arity: int) -> ptr {
+        gate_close_space_(g)
+        if g.mode == G_REGISTER {
+            p = g.p as *Page
+            if gate_off_(g) == 0 { route_global_(p, name, which, arity) }
+            return g.en
+        }
+        return gate_begin_(g, "global", name, arity)
+    }
+
+    // The page's routes, made with its first global (which frees them with
+    // the runtime), and the global itself. A route table that cannot be
+    // made leaves the page without the global: its marked functions find
+    // no __ae_route and run as JavaScript, as on a build without routes.
+    route_global_(p: *Page, name: string, which: int, arity: int) {
+        b = browser_of_(p)
+        owner = 0
+        if p.accel == null {
+            enabled = 1
+            if (b.accel_mode & ACCEL_ROUTES_OFF) != 0 { enabled = 0 }
+            stats = 0
+            if (b.accel_mode & ACCEL_STATS) != 0 { stats = 1 }
+            st, why = accel.state_new(p.ctx, enabled, stats)
+            if why != "" { _w = fputs("sae: accelerator routes: ${why}\n", sae_stderr()) }
+            if st == null { return }
+            p.accel = st
+            owner = 1
+        }
+        h = accel.global(p.ctx, p.accel, which, name, arity, owner)
+        if h < 0 {
+            if owner == 1 {
+                accel.drop(p.accel)
+                p.accel = null
+            }
+            return
+        }
+        js_set_global_(p, name, h)
+        quickjs.release(p.ctx, h)
+    }
+}
+
 // ===== the spec =====
 gate_spec_(g: *Gate) {
     // The seal policy (step 10 of docs/design/gate-dsl.md; tests/check_gate.sh
@@ -15239,6 +15313,27 @@ gate_spec_(g: *Gate) {
     }
     global_reach(g, "fflush, fputs, js_str_, js_to_json_, mod_find_, module_resolve_")
     global_reach(g, "now_unix_ms_, putchar, rest_args_, sae_stdout")
+    // Accelerator routes (docs/accelerator-routes.md): only in a build made
+    // with SAE_ACCEL_ROUTES. Internal: a marked bundle calls them, a page's
+    // own code never needs to, and sae.d.ts does not declare them.
+    when defined(SAE_ACCEL_ROUTES) {
+        route_global(g, "__ae_route", accel.ROUTE, 3) {
+            arg("index", T_NUM)
+            arg("self", T_ANY)
+            arg("fallback", T_FN)
+            rest("args")
+            gives(T_ANY)
+            internal()
+            doc("A marked function's body: route index's native code when every assumption of its spec holds, else fallback.apply(self, args).")
+        }
+        route_global(g, "__ae_kernel", accel.KERNEL, 1) {
+            arg("index", T_NUM)
+            rest("args")
+            gives(T_BOOL)
+            internal()
+            doc("A shell route's loop: true when kernel index did the work, false when the loop must run as JavaScript.")
+        }
+    }
     global_fn(g, "print", js_print, 1) {
         opt("value", T_ANY)
         rest("more")
@@ -16996,6 +17091,9 @@ sae_main(arg1: string, arg2: string, exe: string, ctl: @keep ptr, bus_flag: int,
     h = 600
     b = browser_new_()
     b.control = ctl
+    when defined(SAE_ACCEL_ROUTES) {
+        b.accel_mode = routes_mode_()
+    }
     b.bus_flag = bus_flag
     b.uncontained = uncontained
     stdlib.configure(b.stdlib, lib_dir_(exe))   // wave1/imports: the sae: library

@@ -75,11 +75,16 @@ main() {
     if app != null { in_app = 1 }
     mode = "browser"
     if in_app == 1 { mode = "app" }
+    // A build with accelerator routes (docs/accelerator-routes.md) gives every
+    // page two more, its internal __ae_route and __ae_kernel: said here on
+    // purpose with SAE_TEST_ACCEL_ROUTES=1, run against that build's binary.
+    accel = ""
+    if os_getenv("SAE_TEST_ACCEL_ROUTES") != null { accel = " __ae_route __ae_kernel" }
     spec.describe(fw, "the global surface (${mode})") {
         spec.it("a page that seeks nothing sees the language and sae's every-page objects, nothing else") callback {
             if in_app == 0 { b.navigate(b.test_url("/globals")) }
             spec.assert_true(b.wait_for_text("levels: 2"), "globalThis, then Object.prototype")
-            assert_surface(line_of("G0: "), "${LANGUAGE} ${SAE_EVERY_PAGE}", "globalThis")
+            assert_surface(line_of("G0: "), "${LANGUAGE} ${SAE_EVERY_PAGE}${accel}", "globalThis")
             assert_surface(line_of("G1: "), OBJECT_PROTO, "Object.prototype")
         }
         spec.it("unsought privileges are absent, not only unnamed") callback {
@@ -93,7 +98,7 @@ main() {
             spec.assert_true(b.wait_for_text("seeking levels: 2"), "loaded")
             granted = ""
             if in_app == 1 { granted = "fs shell" }
-            assert_surface(line_of("S0: "), "${LANGUAGE} ${SAE_EVERY_PAGE} ${granted}", "globalThis")
+            assert_surface(line_of("S0: "), "${LANGUAGE} ${SAE_EVERY_PAGE} ${granted}${accel}", "globalThis")
         }
     }
     return spec.run_summary(fw)

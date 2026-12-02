@@ -57,6 +57,22 @@ if [ -n "$AE_TREE" ] && [ -d "$AE_TREE/contrib/quickjs" ]; then
         exit 1
     }
 fi
+# A build with accelerator routes (docs/accelerator-routes.md), only when
+# SAE_ACCEL_ROUTES names an `accel build` output (sae-accelerators): off by
+# default, and then nothing below is done. It needs an Aether tree whose
+# contrib.quickjs has raw host functions (aether_quickjs.h, aether#3970).
+unset SAE_ACCEL_UNIT
+if [ -n "${SAE_ACCEL_ROUTES:-}" ]; then
+    [ -n "${SAE_AETHER_HOME:-}" ] && [ -f "$SAE_AETHER_HOME/contrib/quickjs/aether_quickjs.h" ] || {
+        echo "build.sh: SAE_ACCEL_ROUTES needs SAE_AETHER_HOME, an Aether tree whose contrib/quickjs has aether_quickjs.h (aether#3970)" >&2
+        exit 1
+    }
+    sh "$ROOT/tools/accel-table.sh" "$SAE_ACCEL_ROUTES" || exit 1
+    SAE_ACCEL_UNIT="$ROOT/target/accel/unit/route_table.o"
+    export SAE_ACCEL_UNIT
+    # aeb relinks on its sources, not on this object or the generated table
+    rm -f "$ROOT"/target/build/bin/sae-accel* "$ROOT"/target/build/bin/sae-driver-accel*
+fi
 # The page standard library's hashes (lib/sae/MANIFEST) are the build's.
 sh "$ROOT/tools/hash-lib.sh"
 cd "$ROOT"

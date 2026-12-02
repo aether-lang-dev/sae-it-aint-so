@@ -30,8 +30,20 @@ control_source_() -> string {
 output_name_() -> string {
     dbg = ""
     if string.length(os.getenv("SAE_EXTRA_CFLAGS")) > 0 { dbg = "-dbg" }
+    if accel_unit_() != "" { dbg = "-accel${dbg}" }
     if with_driver_() == 1 { return "sae-driver${dbg}" }
     return "sae${dbg}"
+}
+
+// A build with accelerator routes (docs/accelerator-routes.md): build.sh
+// sets SAE_ACCEL_UNIT to the route table's object (tools/accel-table.sh)
+// when SAE_ACCEL_ROUTES names an accel build. Off by default: unset, the
+// build is sae as it always was. Its binaries are sae-accel and
+// sae-driver-accel, beside the plain ones.
+accel_unit_() -> string {
+    u = os.getenv("SAE_ACCEL_UNIT")
+    if string.length(u) > 0 { return u }
+    return ""
 }
 
 // The Aether the engine and host compile against. SAE_AETHER_HOME names an
@@ -73,7 +85,20 @@ aeb(cap) {
             // trusted kernel and names C directly (malloc, the stdout handle,
             // aether-ui's _impl entry points, the prelude);
             // from aether 0.801 (#2709) a library build must say so.
-            aether_caps("fs,os,net,extern")
+            // A build with accelerator routes passes aetherc -D
+            // SAE_ACCEL_ROUTES (aeb has no define of its own: the flag rides
+            // on the caps' --with=, the one aetherc argument c.program lets
+            // a build add), which keeps src/sae_host.ae's `when
+            // defined(SAE_ACCEL_ROUTES)` regions; links the route table,
+            // compiled apart with -ffp-contract=off; and finds
+            // contrib.quickjs's aether_quickjs.h for the dispatcher's C.
+            if accel_unit_() == "" {
+                aether_caps("fs,os,net,extern")
+            } else {
+                aether_caps("fs,os,net,extern -D SAE_ACCEL_ROUTES")
+                link_flag(accel_unit_())
+                cflag("-I${aether_root_()}/contrib/quickjs")
+            }
 
             // The engine, contrib.quickjs, comes with the import: aeb
             // compiles the C its module ships (@source) and the amalgamation
