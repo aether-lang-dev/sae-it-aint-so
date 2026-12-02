@@ -39,7 +39,7 @@ of the one ShaderMaterial it draws, webgl_lights_hemisphere's sky, sent for
 a ShaderMaterial the page marks `userData.aeShader = 'sky'` (#1111); version 2, #1109, added lights,
 vertex colours and the MeshStandardMaterial beside the MeshNormalMaterial;
 version 1 was #1102), which three.js's
-`AeRenderer` writes (aether-lang-dev/three.js, branch `sae-port`,
+`AeRenderer` writes (aether-lang-dev/thrae.js, branch `sae-port`,
 `PORT.md`). sae checks it whole, holds it to the page's budgets and frees it
 with the page. sae does not link ae3d: **sae-gfx**, a GPU helper process,
 draws it (below), and `gfx.view` shows the picture in the page. three.js's
