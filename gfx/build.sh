@@ -6,7 +6,7 @@
 #   AE3D_DIR=/path/to/ae3d gfx/build.sh  # against another (a worktree of a branch)
 #
 # ae3d needs ae3d.batch at version 8 (points, bare meshes, normal and
-# additive blending, aether-lang-dev/ae3d PR feat/batch-points; version 7,
+# additive blending, aether-lang-dev/ae3d#1226; version 7,
 # the standard material's normal,
 # roughness, metalness, occlusion and emissive maps, Ultra HDR images,
 # environments of an equirectangular texture, a background drawn from one,
