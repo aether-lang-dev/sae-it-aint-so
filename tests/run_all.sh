@@ -176,6 +176,7 @@ spec_net_pool||aerun spec_net_pool
 spec_page_grants||aerun spec_page_grants
 spec_origin_rules||aerun spec_origin_rules
 spec_sqlite_service||aerun spec_sqlite_service
+spec_gfx_queue||aerun spec_gfx_queue
 check_page_veto||check check_page_veto
 check_pageserver||check check_pageserver
 check_layers||check check_layers

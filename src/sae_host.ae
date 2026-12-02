@@ -7549,6 +7549,8 @@ struct GfxScene {
     round_ms: int    // from the ask sent to the picture shown
     env_frame: long  // the last batch that carried environments (0 none), and the time
     env_allow: int   //   its making may take, till a picture of it or a later frame comes
+    dropped: int     // unsent batches a newer one made redundant (gfx_queue_batch_)
+    refused: int     // batches refused with the helper too far behind (gfx_behind_)
 }
 
 struct GfxTexture {
@@ -8668,7 +8670,7 @@ sae_gfx_scene(p: *Page, this_val: int, argv: int) -> int {
 
 // gfx.submit(scene, batch): the frame's one batch, ae3d.batch's layout.
 sae_gfx_submit(p: *Page, this_val: int, argv: int) -> int {
-    seal except Browser, arg_bytes_, arg_int_, bytes_refusal_, gfx_queue_batch_, gfx_refusal_, gfx_scene_of_, gfx_take_, quickjs, sae_throw_type_error
+    seal except Browser, arg_bytes_, arg_int_, bytes_refusal_, gfx_behind_, gfx_queue_batch_, gfx_refusal_, gfx_scene_of_, gfx_take_, quickjs, sae_throw_type_error
     ctx = p.ctx
     argc = quickjs.arg_count(ctx, argv)
     s = gfx_scene_of_(p, arg_int_(ctx, argv, argc, 0, 0))
@@ -8678,6 +8680,8 @@ sae_gfx_submit(p: *Page, this_val: int, argv: int) -> int {
     if b == null { return sae_throw_type_error(ctx, bytes_refusal_("gfx.submit(scene, batch)", n)) }
     why = gfx_refusal_(p, s, b, n)
     if why != "" { return sae_throw_type_error(ctx, why) }
+    behind = gfx_behind_(p.browser as *Browser, s, b, n)
+    if behind != "" { return sae_throw_type_error(ctx, behind) }
     gfx_take_(s, b, n)
     gfx_queue_batch_(p.browser as *Browser, s, b, n)
     return 0
@@ -8709,7 +8713,7 @@ sae_gfx_stats(p: *Page, this_val: int, argv: int) -> int {
     }
     drawn = "false"
     if s.pictures > 0 { drawn = "true" }
-    text = "{\"width\": ${s.w}, \"height\": ${s.h}, \"frame\": ${s.frame}, \"batches\": ${s.batches}, \"bytes\": ${s.bytes}, \"meshes\": ${list.size(s.meshes)}, \"vertices\": ${vertices}, \"triangles\": ${triangles}, \"draws\": ${s.draws}, \"sets\": ${list.size(s.sets)}, \"instances\": ${instances}, \"environments\": ${list.size(s.envs)}, \"drawn\": ${drawn}, \"pictures\": ${s.pictures}, \"picture_frame\": ${s.pic_frame}, \"draw_ms\": ${s.draw_ms}, \"frame_ms\": ${s.round_ms}}"
+    text = "{\"width\": ${s.w}, \"height\": ${s.h}, \"frame\": ${s.frame}, \"batches\": ${s.batches}, \"bytes\": ${s.bytes}, \"meshes\": ${list.size(s.meshes)}, \"vertices\": ${vertices}, \"triangles\": ${triangles}, \"draws\": ${s.draws}, \"sets\": ${list.size(s.sets)}, \"instances\": ${instances}, \"environments\": ${list.size(s.envs)}, \"drawn\": ${drawn}, \"pictures\": ${s.pictures}, \"picture_frame\": ${s.pic_frame}, \"draw_ms\": ${s.draw_ms}, \"frame_ms\": ${s.round_ms}, \"dropped\": ${s.dropped}, \"refused\": ${s.refused}}"
     o = json_value_(ctx, text)
     ev = quickjs.new_string(ctx, s.dead)
     _e = js_set_(p, o, "error", ev)
@@ -8757,6 +8761,11 @@ sae_gfx_free(p: *Page, this_val: int, argv: int) -> int {
 // while one is in flight is sent to be taken (the meshes it carries are
 // kept) and not drawn, and once the picture comes a draw of the latest is
 // asked for, so a page faster than the GPU drops frames, never falls behind.
+// Nor do its batches pile up in the writer: the tick hands it a frame only
+// while little waits there (gfx.may_hand), and an unsent batch the next one
+// for its scene makes redundant is dropped from b.gfx_out (gfx.coalesce,
+// gfx_queue_batch_); past GFX_QUEUED_MAX queued, a batch is refused before
+// it is taken (gfx_behind_).
 //
 // A picture not back within GFX_FRAME_MS is a hung helper: it is killed,
 // but a batch carrying environments (three.js's PMREMs, which the helper
@@ -8778,6 +8787,7 @@ const GFX_IDLE_MS = 2000
 const GFX_TICK_MS = 4
 const GFX_FLUSH_MS = 25            // how long a tick waits at most for the helper to take a batch
 const GFX_REPLIES_PER_TICK = 16
+const GFX_QUEUED_MAX = 8388608     // the frames waiting in b.gfx_out past which a batch is refused (gfx_behind_)
 
 // The helper is found, and how it may run decided, once at start (it reads
 // the environment): SAE_GFX_PROGRAM, else sae-gfx beside sae. It runs only
@@ -8846,6 +8856,8 @@ gfx_live_(b: *Browser, s: *GfxScene) {
     s.round_ms = 0
     s.env_frame = 0
     s.env_allow = 0
+    s.dropped = 0
+    s.refused = 0
     if b.gfx_mode == GFX_REFUSED || b.gfx_program == "" {
         s.dead = b.gfx_refusal
         return
@@ -8873,12 +8885,22 @@ gfx_unlive_(b: *Browser, s: *GfxScene) {
 }
 
 // A batch gfx_take_ took, queued for the helper (a copy): a picture asked
-// for unless one is in flight, and then the latest drawn once it comes.
+// for unless one is in flight, and then the latest drawn once it comes. The
+// scene's last queued frame, an unsent batch this one makes redundant
+// (gfx.coalesce: it frees nothing, and this one sends again whole every
+// texture, mesh, instance set and environment it sends), is dropped for it;
+// if that one asked for the picture, this one asks instead (the ask was
+// never sent, so the picture in flight is this one's, and dirty stays as
+// it was).
 gfx_queue_batch_(b: *Browser, s: *GfxScene, data: ptr, n: int) {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     if s.dead != "" { return }
     draw_it = 0
-    if s.inflight == 0 {
+    was = gfx.coalesce(b.gfx_out, s.hid, data, n)
+    if was >= 0 { s.dropped = s.dropped + 1 }
+    if was == 1 {
+        draw_it = 1
+    } else if s.inflight == 0 {
         draw_it = 1
         s.inflight = 1
         s.since = 0
@@ -8887,6 +8909,26 @@ gfx_queue_batch_(b: *Browser, s: *GfxScene, data: ptr, n: int) {
     }
     list.add(b.gfx_out, gfx.submit_frame(s.hid, draw_it, data, n))
     gfx_wake_(b)
+}
+
+// "" or why a batch for `s` is refused because the helper is behind: the
+// frames queued for it and not yet handed over (after gfx.coalesce would
+// drop the scene's redundant last batch) and this one over GFX_QUEUED_MAX.
+// Checked before the batch is taken, so a refused one changes nothing; a
+// batch with nothing queued is never refused here.
+gfx_behind_(b: *Browser, s: *GfxScene, data: ptr, n: int) -> string {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    if s.dead != "" { return "" }
+    queued = gfx.queued_bytes(b.gfx_out)
+    if queued == 0 { return "" }
+    k = gfx.droppable(b.gfx_out, s.hid, data, n)
+    if k >= 0 {
+        fv, _ = list.get_string(b.gfx_out, k)
+        queued = queued - (string.length(fv) as long)
+    }
+    if queued + (n as long) <= (GFX_QUEUED_MAX as long) { return "" }
+    s.refused = s.refused + 1
+    return "gfx.submit: the GPU helper is behind: ${queued / 1024} KB of frames wait for it and this batch of ${n / 1024} KB would pass ${GFX_QUEUED_MAX / 1048576} MB; it was not taken (the scene is as it was)"
 }
 
 gfx_live_of_(b: *Browser, hid: int) -> *GfxScene {
@@ -8968,8 +9010,13 @@ gfx_tick_(b: *Browser) {
         if envs_allow > 0 { gfx.grace(b.gfx, envs_allow) }
         // What the entries queued, in order.
         pmax = gfx_picture_max_(b)
+        // Handed over only while the writer has little waiting: what it
+        // holds is the helper's (one frame may be half written, and past
+        // 16 MB it stops the helper), what waits here a newer batch can
+        // make redundant (gfx_queue_batch_).
         while list.size(b.gfx_out) > 0 && b.gfx != null {
             fv, _ = list.get_string(b.gfx_out, 0)
+            if gfx.may_hand(gfx.waiting(b.gfx), string.length(fv)) == 0 { break }
             f = string.copy(fv)
             list.list_remove(b.gfx_out, 0)
             serr = gfx.send_frame(b.gfx, f, pmax)
@@ -8987,7 +9034,7 @@ gfx_tick_(b: *Browser) {
         while b.gfx != null && i < list.size(b.gfx_live) {
             sv, _ = list.get(b.gfx_live, i)
             s = sv as *GfxScene
-            if s.inflight == 1 && s.since == 0 { s.since = now }
+            if s.inflight == 1 && s.since == 0 && gfx.asking(b.gfx_out, s.hid) == 0 { s.since = now }
             i = i + 1
         }
         // Its replies.
@@ -15247,7 +15294,7 @@ gate_spec_(g: *Gate) {
     space(g, "gfx", WHEN_ALWAYS, "") {
         reach("GFX_DIM_MAX, GFX_SCENES_MAX, GfxAt, GfxMesh, GfxScene, GfxSet, gfx_refusal_")
         reach("gfx_scene_drop_, gfx_scene_of_, gfx_take_, heap")
-        reach("Browser, gfx_live_, gfx_queue_batch_, gfx_unlive_, js_set_")
+        reach("Browser, gfx_behind_, gfx_live_, gfx_queue_batch_, gfx_unlive_, js_set_")
         reach("vg, vg_scene_open_, vg_shape_done_, vg_top_, raster_give_back_")
         api("scene", sae_gfx_scene, 2) {
             arg("w", T_INT)
@@ -15258,12 +15305,12 @@ gate_spec_(g: *Gate) {
         api("submit", sae_gfx_submit, 2) {
             arg("scene", T_INT)
             arg("batch", T_BYTES)
-            doc("The frame's one batch, in ae3d.batch's layout (three.js's AeRenderer writes it): checked whole and held to the page's budgets, or a TypeError saying why, with nothing changed.")
+            doc("The frame's one batch, in ae3d.batch's layout (three.js's AeRenderer writes it): checked whole and held to the page's budgets, or a TypeError saying why, with nothing changed (also when the GPU helper is more than 8 MB of frames behind).")
         }
         api("stats", sae_gfx_stats, 1) {
             arg("scene", T_INT)
-            gives_ts("{ width: number; height: number; frame: number; batches: number; bytes: number; meshes: number; vertices: number; triangles: number; draws: number; drawn: boolean; pictures: number; picture_frame: number; draw_ms: number; frame_ms: number; error: string }")
-            doc("What the scene holds and what its last batch said, and its drawing: drawn once a picture has come, the pictures so far, the batch frame the last shows, the helper's draw_ms and the frame_ms from ask to picture; error says why it is not drawn (no helper here, or the helper went: then gfx.submit throws it).")
+            gives_ts("{ width: number; height: number; frame: number; batches: number; bytes: number; meshes: number; vertices: number; triangles: number; draws: number; drawn: boolean; pictures: number; picture_frame: number; draw_ms: number; frame_ms: number; dropped: number; refused: number; error: string }")
+            doc("What the scene holds and what its last batch said, and its drawing: drawn once a picture has come, the pictures so far, the batch frame the last shows, the helper's draw_ms and the frame_ms from ask to picture; dropped, the unsent batches a newer one made redundant, and refused, those refused with the helper too far behind; error says why it is not drawn (no helper here, or the helper went: then gfx.submit throws it).")
         }
         api("view", sae_gfx_view, 2) {
             arg("scene", T_INT)

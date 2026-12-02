@@ -1,0 +1,393 @@
+// spec_gfx_queue.ae — the kernel's queue of frames for the GPU helper
+// (services/gfx's coalesce, droppable, redundant, asking, may_hand;
+// docs/gpu-pages.md, "One picture in flight a scene"), with no helper, no
+// window and no GPU: which unsent batch a newer one makes redundant, the
+// draw flag carried over, other frames left in their order, and a frame
+// already handed to the writer (half written) never touched.
+//
+//   ae run tests/spec_gfx_queue.ae          (from sae's root)
+import std.spec
+import std.string
+import std.list
+import std.mem
+import services.gfx
+import services.frames
+
+extern calloc(count: int, size: int) -> ptr
+extern free(p: ptr)
+extern pipe(fds: ptr) -> int
+extern read(fd: int, buf: ptr, n: long) -> long
+extern close(fd: int) -> int
+
+const MAGIC = 826426689
+const WORDS_MAX = 1048576
+
+// A batch of ae3d.batch's layout (version 8) with only the sections the
+// queue reads filled in, each entry from a spec of space-separated words:
+//   textures "id ...", meshes "id ...", sets "id:count:parts ...",
+//   envs "id ...", frees "t:id m:id i:id e:id ..."
+// Its view, lights, background and draws are empty (the queue does not
+// read them). Returns (data, bytes); free(data) after.
+struct B {
+    p: ptr
+    at: int
+}
+
+w_(b: *B, v: long) {
+    _s = mem.set_u32_le(b.p, b.at * 4, v)
+    b.at = b.at + 1
+}
+
+zeros_(b: *B, n: int) {
+    k = 0
+    while k < n {
+        w_(b, 0)
+        k = k + 1
+    }
+}
+
+count_(spec: string) -> int {
+    if spec == "" { return 0 }
+    parts = string.string_split(spec, " ")
+    n = string.string_array_size(parts)
+    string.string_array_free(parts)
+    return n
+}
+
+word_(spec: string, i: int, field: int) -> long {
+    parts = string.string_split(spec, " ")
+    one = string.string_array_get(parts, i)
+    fields = string.string_split(one, ":")
+    v, _e = string.to_long(string.string_array_get(fields, field))
+    string.string_array_free(fields)
+    string.string_array_free(parts)
+    return v
+}
+
+kind_(spec: string, i: int) -> string {
+    parts = string.string_split(spec, " ")
+    one = string.string_array_get(parts, i)
+    k = string.copy(string.string_substring(one, 0, 1))
+    string.string_array_free(parts)
+    return k
+}
+
+frees_(b: *B, frees: string, kind: string) {
+    n = count_(frees)
+    c = 0
+    k = 0
+    while k < n {
+        if kind_(frees, k) == kind { c = c + 1 }
+        k = k + 1
+    }
+    w_(b, c as long)
+    k = 0
+    while k < n {
+        if kind_(frees, k) == kind { w_(b, word_(frees, k, 1)) }
+        k = k + 1
+    }
+}
+
+batch_(frame: int, textures: string, meshes: string, sets: string, envs: string, frees: string) -> (ptr, int) {
+    b = heap.new(B)
+    b.p = calloc(WORDS_MAX, 4)
+    b.at = 0
+    w_(b, MAGIC as long)
+    w_(b, 8)
+    w_(b, 0)                  // words, below
+    w_(b, frame as long)
+    zeros_(b, 44)
+    w_(b, 0)                  // lights
+    n = count_(textures)
+    w_(b, n as long)
+    k = 0
+    while k < n {
+        w_(b, word_(textures, k, 0))
+        w_(b, 6)              // bytes
+        w_(b, 0)              // flags
+        w_(b, 1)              // the file, two words
+        w_(b, 2)
+        k = k + 1
+    }
+    frees_(b, frees, "t")
+    n = count_(meshes)
+    w_(b, n as long)
+    k = 0
+    while k < n {
+        w_(b, word_(meshes, k, 0))
+        w_(b, 3)              // vertices
+        w_(b, 0)              // indices
+        w_(b, 8)              // bare
+        q = 0
+        while q < 9 {
+            w_(b, (word_(meshes, k, 0) * 100 + (q as long)))
+            q = q + 1
+        }
+        k = k + 1
+    }
+    frees_(b, frees, "m")
+    n = count_(sets)
+    w_(b, n as long)
+    k = 0
+    while k < n {
+        sn = word_(sets, k, 1)
+        parts = word_(sets, k, 2)
+        w_(b, word_(sets, k, 0))
+        w_(b, sn)
+        w_(b, parts)
+        if (parts & 1) != 0 { zeros_(b, (sn * 16) as int) }
+        if (parts & 2) != 0 { zeros_(b, (sn * 3) as int) }
+        k = k + 1
+    }
+    frees_(b, frees, "i")
+    n = count_(envs)
+    w_(b, n as long)
+    k = 0
+    while k < n {
+        w_(b, word_(envs, k, 0))
+        w_(b, 64)             // side
+        zeros_(b, 11)         // sigma .. kind
+        w_(b, 0)              // lights
+        w_(b, 0)              // draws
+        k = k + 1
+    }
+    frees_(b, frees, "e")
+    zeros_(b, 11 + 13)        // the scene's environment, the background
+    w_(b, 0)                  // draws
+    _s = mem.set_u32_le(b.p, 8, b.at as long)
+    p = b.p
+    bytes = b.at * 4
+    heap.free(b)
+    return p, bytes
+}
+
+redundant_(older: ptr, newer: ptr) -> int {
+    if gfx.redundant(older, newer) { return 1 }
+    return 0
+}
+
+// The ops and scenes of a queue, "op id, op id, ...".
+shape_(q: ptr) -> string {
+    out = ""
+    i = 0
+    while i < list.size(q) {
+        fv, _ = list.get_string(q, i)
+        nl = string.string_index_of(fv, "\n")
+        if nl < 0 { nl = string.length(fv) }
+        if i > 0 { out = string.concat(out, ", ") }
+        out = string.concat(out, string.string_substring(fv, 0, nl))
+        i = i + 1
+    }
+    return out
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "a newer batch makes an older one redundant") {
+        spec.it("the same meshes and instance set again: redundant") callback {
+            o, _on = batch_(1, "", "1 2", "7:10:3", "", "")
+            n, _nn = batch_(2, "", "2 1", "7:10:3", "", "")
+            spec.assert_eq(redundant_(o, n), 1, "every mesh and set the older sends, the newer sends whole")
+            free(o)
+            free(n)
+        }
+        spec.it("a frame with nothing kept in it: redundant, and one before it too") callback {
+            o, _on = batch_(1, "", "", "", "", "")
+            n, _nn = batch_(2, "", "", "", "", "")
+            spec.assert_eq(redundant_(o, n), 1, "view, lights and draws are each batch's whole")
+            m, _mm = batch_(3, "", "4", "", "", "")
+            spec.assert_eq(redundant_(o, m), 1, "the newer may send more than the older")
+            free(o)
+            free(n)
+            free(m)
+        }
+        spec.it("an older batch carrying a mesh the newer lacks is kept") callback {
+            o, _on = batch_(1, "", "1 2", "", "", "")
+            n, _nn = batch_(2, "", "1", "", "", "")
+            spec.assert_eq(redundant_(o, n), 0, "mesh 2 would never reach the helper")
+            free(o)
+            free(n)
+        }
+        spec.it("textures and environments the same way") callback {
+            o, _on = batch_(1, "5", "", "", "9", "")
+            n, _nn = batch_(2, "5", "", "", "9", "")
+            spec.assert_eq(redundant_(o, n), 1, "texture 5 and environment 9 sent again")
+            n2, _n2 = batch_(2, "5", "", "", "", "")
+            spec.assert_eq(redundant_(o, n2), 0, "environment 9 not sent again")
+            n3, _n3 = batch_(2, "", "", "", "9", "")
+            spec.assert_eq(redundant_(o, n3), 0, "texture 5 not sent again")
+            free(o)
+            free(n)
+            free(n2)
+            free(n3)
+        }
+        spec.it("an instance set: the same count, and every part the older sends") callback {
+            o, _on = batch_(1, "", "", "7:10:1", "", "")
+            a, _an = batch_(2, "", "", "7:10:1", "", "")
+            spec.assert_eq(redundant_(o, a), 1, "matrices again, the colours kept either way")
+            b, _bn = batch_(2, "", "", "7:10:3", "", "")
+            spec.assert_eq(redundant_(o, b), 1, "both parts")
+            c, _cn = batch_(2, "", "", "7:12:1", "", "")
+            spec.assert_eq(redundant_(o, c), 0, "another count: colours kept or gone depends on the older")
+            o2, _o2 = batch_(1, "", "", "7:10:3", "", "")
+            spec.assert_eq(redundant_(o2, a), 0, "the older's colours not sent again")
+            o3, _o3 = batch_(1, "", "", "7:10:2", "", "")
+            spec.assert_eq(redundant_(o3, a), 0, "colours alone, then matrices alone")
+            free(o)
+            free(a)
+            free(b)
+            free(c)
+            free(o2)
+            free(o3)
+        }
+        spec.it("an older batch that frees anything is kept") callback {
+            n, _nn = batch_(2, "", "1", "", "", "")
+            o, _on = batch_(1, "", "1", "", "", "m:3")
+            spec.assert_eq(redundant_(o, n), 0, "a mesh freed")
+            ot, _ot = batch_(1, "", "1", "", "", "t:3")
+            spec.assert_eq(redundant_(ot, n), 0, "a texture freed")
+            oi, _oi = batch_(1, "", "1", "", "", "i:3")
+            spec.assert_eq(redundant_(oi, n), 0, "an instance set freed")
+            oe, _oe = batch_(1, "", "1", "", "", "e:3")
+            spec.assert_eq(redundant_(oe, n), 0, "an environment freed")
+            free(n)
+            free(o)
+            free(ot)
+            free(oi)
+            free(oe)
+        }
+        spec.it("a newer batch that frees what the older sends does not cover it") callback {
+            o, _on = batch_(1, "", "1", "", "", "")
+            n, _nn = batch_(2, "", "1", "", "", "m:1")
+            spec.assert_eq(redundant_(o, n), 0, "mesh 1 sent and freed by the newer")
+            free(o)
+            free(n)
+        }
+    }
+    spec.describe(fw, "the queue: only the scene's last frame, the draw flag carried") {
+        spec.it("a redundant unsent batch that asked for the picture: dropped, its ask carried") callback {
+            q = list.new()
+            list.add(q, gfx.open(1, 64, 64))
+            a, an = batch_(1, "", "1", "7:10:1", "", "")
+            list.add(q, gfx.submit_frame(1, 1, a, an))
+            spec.assert_eq(gfx.asking(q, 1), 1, "the ask is still queued")
+            b, bn = batch_(2, "", "1", "7:10:1", "", "")
+            spec.assert_eq(gfx.coalesce(q, 1, b, bn), 1, "dropped, and it asked (draw 1)")
+            spec.assert_str_eq(shape_(q), "open 1 64 64", "the open stays")
+            spec.assert_eq(gfx.asking(q, 1), 0, "no ask queued till the newer is added with draw 1")
+            list.add(q, gfx.submit_frame(1, 1, b, bn))
+            spec.assert_eq(gfx.asking(q, 1), 1, "the newer asks")
+            free(a)
+            free(b)
+            list.free(q)
+        }
+        spec.it("one that did not ask: dropped, draw 0") callback {
+            q = list.new()
+            a, an = batch_(1, "", "", "", "", "")
+            list.add(q, gfx.submit_frame(1, 0, a, an))
+            b, bn = batch_(2, "", "", "", "", "")
+            spec.assert_eq(gfx.coalesce(q, 1, b, bn), 0, "dropped, draw 0")
+            spec.assert_eq(list.size(q), 0, "nothing left")
+            free(a)
+            free(b)
+            list.free(q)
+        }
+        spec.it("one carrying a mesh the newer lacks: kept") callback {
+            q = list.new()
+            a, an = batch_(1, "", "1 2", "", "", "")
+            list.add(q, gfx.submit_frame(1, 1, a, an))
+            b, bn = batch_(2, "", "1", "", "", "")
+            spec.assert_eq(gfx.coalesce(q, 1, b, bn), 0 - 1, "kept")
+            spec.assert_str_eq(shape_(q), "submit 1 1", "still there, still asking")
+            free(a)
+            free(b)
+            list.free(q)
+        }
+        spec.it("a later frame for the scene (a draw) keeps the batch before it; other scenes keep their order") callback {
+            q = list.new()
+            a, an = batch_(1, "", "", "", "", "")
+            x, xn = batch_(1, "", "3", "", "", "")
+            list.add(q, gfx.open(1, 8, 8))
+            list.add(q, gfx.submit_frame(1, 0, a, an))
+            list.add(q, gfx.open(2, 8, 8))
+            list.add(q, gfx.submit_frame(2, 1, x, xn))
+            list.add(q, gfx.draw(1))
+            list.add(q, gfx.free_scene(3))
+            b, bn = batch_(2, "", "", "", "", "")
+            spec.assert_eq(gfx.coalesce(q, 1, b, bn), 0 - 1, "scene 1's last frame is a draw: nothing dropped")
+            spec.assert_str_eq(shape_(q), "open 1 8 8, submit 1 0, open 2 8 8, submit 2 1, draw 1, free 3", "as it was")
+            y, yn = batch_(2, "", "3", "", "", "")
+            spec.assert_eq(gfx.coalesce(q, 2, y, yn), 1, "scene 2's last frame dropped, its ask carried")
+            spec.assert_str_eq(shape_(q), "open 1 8 8, submit 1 0, open 2 8 8, draw 1, free 3", "the rest in order")
+            spec.assert_eq(gfx.coalesce(q, 4, y, yn), 0 - 1, "a scene with nothing queued")
+            spec.assert_eq(gfx.coalesce(q, 3, y, yn), 0 - 1, "a scene whose last frame is its free")
+            free(a)
+            free(b)
+            free(x)
+            free(y)
+            list.free(q)
+        }
+        spec.it("droppable says where; queued_bytes counts the queue") callback {
+            q = list.new()
+            list.add(q, gfx.open(1, 8, 8))
+            a, an = batch_(1, "", "1", "", "", "")
+            list.add(q, gfx.submit_frame(1, 1, a, an))
+            spec.assert_true(gfx.queued_bytes(q) == ((string.length(gfx.open(1, 8, 8)) + string.length(gfx.submit_frame(1, 1, a, an))) as long), "the frames' bytes")
+            b, bn = batch_(2, "", "1", "", "", "")
+            spec.assert_eq(gfx.droppable(q, 1, b, bn), 1, "the submit, second")
+            spec.assert_eq(list.size(q), 2, "droppable takes nothing off")
+            free(a)
+            free(b)
+            list.free(q)
+        }
+    }
+    spec.describe(fw, "a frame handed to the writer is the helper's") {
+        spec.it("half written, it is not in the queue: a newer batch drops only the queued one, and the first arrives whole") callback {
+            fds = calloc(2, 4)
+            spec.assert_eq(pipe(fds), 0, "a pipe")
+            rfd = mem.get_u32_le(fds, 0) as int
+            wfd = mem.get_u32_le(fds, 4) as int
+            wr = frames.writer(wfd)
+            q = list.new()
+            // A large batch for scene 1, handed over: more than the pipe holds.
+            big, bign = batch_(1, "", "1", "7:15000:3", "", "")
+            first = gfx.submit_frame(1, 1, big, bign)
+            spec.assert_str_eq(frames.put(wr, first), "", "handed to the writer")
+            spec.assert_true(frames.waiting(wr) > 0, "half written: the pipe is full")
+            spec.assert_eq(gfx.may_hand(frames.waiting(wr), 100), 0, "the kernel hands nothing more over while it waits")
+            spec.assert_eq(gfx.may_hand(0, 1000000), 1, "with nothing waiting, any frame")
+            spec.assert_eq(gfx.may_hand(1000, 100), 1, "a small frame behind a little")
+            // The next frames stay queued; a newer one drops the queued one.
+            b2, b2n = batch_(2, "", "1", "7:15000:3", "", "")
+            list.add(q, gfx.submit_frame(1, 0, b2, b2n))
+            b3, b3n = batch_(3, "", "1", "7:15000:3", "", "")
+            spec.assert_eq(gfx.coalesce(q, 1, b3, b3n), 0, "the queued one dropped")
+            spec.assert_eq(list.size(q), 0, "the queue is empty; the writer's frame untouched")
+            // The reader takes the first frame whole: 4 bytes of length, big-endian, then it.
+            want = 4 + string.length(first)
+            buf = calloc(want + 16, 1)
+            got = 0
+            while got < want {
+                _p = frames.pump(wr)
+                r = read(rfd, mem.long_to_ptr(mem.ptr_to_long(buf) + (got as long)), (want - got) as long)
+                if r <= 0 { break }
+                got = got + (r as int)
+            }
+            spec.assert_eq(got, want, "every byte of it")
+            n = mem.get_uint8(buf, 0) * 16777216 + mem.get_uint8(buf, 1) * 65536 + mem.get_uint8(buf, 2) * 256 + mem.get_uint8(buf, 3)
+            spec.assert_eq(n, string.length(first), "its length")
+            same = mem.compare(mem.long_to_ptr(mem.ptr_to_long(buf) + 4), string.bytes(first) as ptr, n as long)
+            spec.assert_eq(same, 0, "the frame as it was handed over")
+            spec.assert_true(frames.waiting(wr) == 0, "nothing waiting")
+            frames.close_writer(wr)
+            _c = close(rfd)
+            free(buf)
+            free(fds)
+            free(big)
+            free(b2)
+            free(b3)
+            list.free(q)
+        }
+    }
+    return spec.run_summary(fw)
+}

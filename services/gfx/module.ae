@@ -26,7 +26,8 @@ import std.mem
 import std.bytes (string_from_ptr)
 import services.backend
 
-exports (start, alive, why, hello, probe, open, submit_frame, send_frame, flush, grace, draw, free_scene, bye, poll, kill,
+exports (start, alive, why, hello, probe, open, submit_frame, send_frame, flush, grace, waiting, draw, free_scene, bye, poll, kill,
+         coalesce, droppable, redundant, queued_bytes, asking, may_hand, AHEAD_BYTES,
          stop, reply_op, reply_id, reply_frame, reply_w, reply_h, reply_ms, reply_text, reply_pixels,
          reply_free, grants_linux, PROTOCOL, ENV_NAMES)
 
@@ -180,6 +181,13 @@ flush(h: ptr, ms: int) -> string {
     g = h as *Gfx
     if backend.flush(g.be, ms) != "" { return why(h) }
     return ""
+}
+
+// The bytes handed to send_frame that the helper has not taken yet.
+waiting(h: ptr) -> long {
+    if alive(h) == 0 { return 0 }
+    g = h as *Gfx
+    return backend.waiting(g.be)
 }
 
 // The helper may take no frame for up to `ms` from now: it was sent a
@@ -348,4 +356,319 @@ stop(h: ptr) {
     if alive(h) == 1 { _s = backend.send_frame(g.be, "bye") }
     if g.why == "" { g.why = "gfx: the GPU helper: stopped" }
     backend.stop(g.be)
+}
+
+// --- The kernel's queue (src/sae_host.ae's b.gfx_out) ---
+//
+// The frames the kernel has queued for the helper and not yet handed to
+// send_frame, in order: a std.list of the strings open, submit_frame, draw,
+// free_scene and bye make. The kernel hands one over only while the writer
+// has little waiting (waiting), so a page faster than the helper leaves its
+// batches here, where a newer one can make an older one redundant, and not
+// in the writer, whose frames are the helper's once handed over (one may be
+// half written) and which stops the helper past 16 MB waiting.
+//
+// An ae3d.batch is a delta: besides the frame's own view, lights, draws,
+// scene environment and background (each batch's whole, replacing the
+// last's), it carries the textures, meshes, instance sets and environments
+// that are new or changed, which the helper keeps till they are freed, and
+// the ids it frees. So an unsent batch is dropped only when the next one for
+// its scene leaves the helper as it would have been with both (coalesce).
+
+// ae3d.batch's layout (version 8, ae3d's src/ae3d/batch/module.ae), as much
+// of it as finding the sections takes.
+const B_HEADER_WORDS = 48
+const B_LIGHT_WORDS = 44
+const B_DRAW_WORDS = 86
+const B_ENV_HEAD_WORDS = 13
+const B_GAIN_MAP = 16              // a texture's flag: GAIN_WORDS more words before the file
+const B_GAIN_WORDS = 11
+const B_COLOURS = 1                // a mesh's attributes: colours (3 words a vertex)
+const B_BARE = 8                   //   no normals or uv (5 words a vertex fewer)
+const B_MATRICES = 1               // an instance set's parts: matrices (16 an instance)
+const B_SET_COLOURS = 2            //   colours (3)
+
+// Where a batch's kept state is: each section's first entry and its count.
+struct Sections {
+    tsent_at: int
+    tsent: int
+    tfreed_at: int
+    tfreed: int
+    msent_at: int
+    msent: int
+    mfreed_at: int
+    mfreed: int
+    isent_at: int
+    isent: int
+    ifreed_at: int
+    ifreed: int
+    esent_at: int
+    esent: int
+    efreed_at: int
+    efreed: int
+}
+
+q_w_(b: ptr, i: int) -> long {
+    return mem.get_u32_le(b, i * 4)
+}
+
+q_texture_words_(b: ptr, at: int) -> int {
+    head = 3
+    if (q_w_(b, at + 2) & (B_GAIN_MAP as long)) != 0 { head = 3 + B_GAIN_WORDS }
+    return head + ((q_w_(b, at + 1) + 3) / 4) as int
+}
+
+q_mesh_words_(b: ptr, at: int) -> int {
+    v = q_w_(b, at + 1) as int
+    size = 4 + v * 8 + (q_w_(b, at + 2) as int)
+    if (q_w_(b, at + 3) & (B_BARE as long)) != 0 { size = size - v * 5 }
+    if (q_w_(b, at + 3) & (B_COLOURS as long)) != 0 { size = size + v * 3 }
+    return size
+}
+
+q_set_words_(b: ptr, at: int) -> int {
+    n = q_w_(b, at + 1) as int
+    parts = q_w_(b, at + 2)
+    size = 3
+    if (parts & (B_MATRICES as long)) != 0 { size = size + n * 16 }
+    if (parts & (B_SET_COLOURS as long)) != 0 { size = size + n * 3 }
+    return size
+}
+
+q_env_words_(b: ptr, at: int) -> int {
+    l = q_w_(b, at + B_ENV_HEAD_WORDS) as int
+    d_at = at + B_ENV_HEAD_WORDS + 1 + l * B_LIGHT_WORDS
+    return d_at + 1 + (q_w_(b, d_at) as int) * B_DRAW_WORDS - at
+}
+
+// The sections of a batch the kernel has checked (gfx_refusal_): walked by
+// their sizes, nothing checked again.
+q_sections_(b: ptr) -> *Sections {
+    x = heap.new(Sections)
+    at = B_HEADER_WORDS
+    at = at + 1 + (q_w_(b, at) as int) * B_LIGHT_WORDS
+    x.tsent = q_w_(b, at) as int
+    at = at + 1
+    x.tsent_at = at
+    k = 0
+    while k < x.tsent {
+        at = at + q_texture_words_(b, at)
+        k = k + 1
+    }
+    x.tfreed = q_w_(b, at) as int
+    x.tfreed_at = at + 1
+    at = at + 1 + x.tfreed
+    x.msent = q_w_(b, at) as int
+    at = at + 1
+    x.msent_at = at
+    k = 0
+    while k < x.msent {
+        at = at + q_mesh_words_(b, at)
+        k = k + 1
+    }
+    x.mfreed = q_w_(b, at) as int
+    x.mfreed_at = at + 1
+    at = at + 1 + x.mfreed
+    x.isent = q_w_(b, at) as int
+    at = at + 1
+    x.isent_at = at
+    k = 0
+    while k < x.isent {
+        at = at + q_set_words_(b, at)
+        k = k + 1
+    }
+    x.ifreed = q_w_(b, at) as int
+    x.ifreed_at = at + 1
+    at = at + 1 + x.ifreed
+    x.esent = q_w_(b, at) as int
+    at = at + 1
+    x.esent_at = at
+    k = 0
+    while k < x.esent {
+        at = at + q_env_words_(b, at)
+        k = k + 1
+    }
+    x.efreed = q_w_(b, at) as int
+    x.efreed_at = at + 1
+    return x
+}
+
+// Whether `id` is one of the `n` words from `at`.
+q_among_(b: ptr, at: int, n: int, id: long) -> bool {
+    k = 0
+    while k < n {
+        if q_w_(b, at + k) == id { return true }
+        k = k + 1
+    }
+    return false
+}
+
+// The entry for `id` in a section of `n` entries from `at` whose sizes
+// `kind` says (1 textures, 2 meshes, 3 instance sets, 4 environments), or -1.
+q_entry_(b: ptr, at: int, n: int, kind: int, id: long) -> int {
+    j = at
+    k = 0
+    while k < n {
+        if q_w_(b, j) == id { return j }
+        if kind == 1 {
+            j = j + q_texture_words_(b, j)
+        } else if kind == 2 {
+            j = j + q_mesh_words_(b, j)
+        } else if kind == 3 {
+            j = j + q_set_words_(b, j)
+        } else {
+            j = j + q_env_words_(b, j)
+        }
+        k = k + 1
+    }
+    return 0 - 1
+}
+
+// Whether every entry of a kind the older batch `o` sends, the newer `nb`
+// sends too and does not free: the newer's section replaces it whole.
+q_covered_(o: ptr, oat: int, on: int, nb: ptr, nat: int, nn: int, nfreed_at: int, nfreed: int, kind: int) -> bool {
+    j = oat
+    k = 0
+    while k < on {
+        id = q_w_(o, j)
+        e = q_entry_(nb, nat, nn, kind, id)
+        if e < 0 { return false }
+        if q_among_(nb, nfreed_at, nfreed, id) { return false }
+        if kind == 1 {
+            j = j + q_texture_words_(o, j)
+        } else if kind == 2 {
+            j = j + q_mesh_words_(o, j)
+        } else if kind == 3 {
+            // An instance set sent again with the same count may carry one
+            // part alone, the other kept (and with another count and no
+            // colours it has none): the newer must send the same count and
+            // every part the older sends, so what the older left is what the
+            // newer leaves, whatever the helper held before either.
+            if q_w_(nb, e + 1) != q_w_(o, j + 1) { return false }
+            op = q_w_(o, j + 2)
+            if (q_w_(nb, e + 2) & op) != op { return false }
+            j = j + q_set_words_(o, j)
+        } else {
+            j = j + q_env_words_(o, j)
+        }
+        k = k + 1
+    }
+    return true
+}
+
+// Whether the newer batch `nb` makes the older `o` (both for one scene,
+// checked, the older not yet sent and nothing for the scene between them)
+// redundant: the helper, taking the newer alone, ends as it would taking
+// both. The frame's own part (view, lights, draws, scene environment,
+// background) is each batch's whole, so the newer's replaces the older's;
+// of the kept state, the older must free nothing (the newer alone would
+// leave it live), and every texture, mesh, instance set and environment it
+// sends the newer must send again whole and not free. Each of those
+// sections replaces what the helper held for its id (an environment is
+// made, when it is taken, from the state the newer's own sections leave),
+// so the newer, checked against the state the older left, is just as good
+// on the state before the older. `o` and `nb` point at the batches.
+redundant(o: ptr, nb: ptr) -> bool {
+    ox = q_sections_(o)
+    nx = q_sections_(nb)
+    ok = ox.tfreed == 0 && ox.mfreed == 0 && ox.ifreed == 0 && ox.efreed == 0
+    if ok { ok = q_covered_(o, ox.tsent_at, ox.tsent, nb, nx.tsent_at, nx.tsent, nx.tfreed_at, nx.tfreed, 1) }
+    if ok { ok = q_covered_(o, ox.msent_at, ox.msent, nb, nx.msent_at, nx.msent, nx.mfreed_at, nx.mfreed, 2) }
+    if ok { ok = q_covered_(o, ox.isent_at, ox.isent, nb, nx.isent_at, nx.isent, nx.ifreed_at, nx.ifreed, 3) }
+    if ok { ok = q_covered_(o, ox.esent_at, ox.esent, nb, nx.esent_at, nx.esent, nx.efreed_at, nx.efreed, 4) }
+    heap.free(ox)
+    heap.free(nx)
+    return ok
+}
+
+// A queued frame's header: its op, the scene it is for (-1 for bye), and a
+// submit's draw flag (else -1); and where its body starts.
+q_head_of_(f: string) -> (string, int, int, int) {
+    n = string.length(f)
+    nl = string.string_index_of(f, "\n")
+    he = nl
+    if he < 0 { he = n }
+    if he > HEADER_MAX { he = HEADER_MAX }
+    words = string.string_split(string.string_substring(f, 0, he), " ")
+    nw = string.string_array_size(words)
+    op = ""
+    if nw > 0 { op = string.copy(string.string_array_get(words, 0)) }
+    id = 0 - 1
+    if nw > 1 { id = num_(words, 1) as int }
+    draw_it = 0 - 1
+    if op == "submit" && nw > 2 { draw_it = num_(words, 2) as int }
+    string.string_array_free(words)
+    return op, id, draw_it, nl + 1
+}
+
+// A batch (`n` bytes at `data`, checked and taken by the kernel) for scene
+// `id` about to be queued: the last frame queued for that scene, if it is a
+// submit the batch makes redundant (redundant), is taken off the queue.
+// Its draw flag (0 or 1), so a picture it asked for is still asked for by
+// the newer, or -1 when nothing was taken off. Nothing else moves: only
+// the scene's last frame (no open, draw or free of it after), and only from
+// this queue, whose frames are not yet handed to the writer.
+coalesce(queue: ptr, id: int, data: ptr, n: int) -> int {
+    i = droppable(queue, id, data, n)
+    if i < 0 { return 0 - 1 }
+    fv, _ = list.get_string(queue, i)
+    _op, _fid, draw_it, _body = q_head_of_(fv)
+    list.list_remove(queue, i)
+    return draw_it
+}
+
+// Where in the queue the frame coalesce would take off is, or -1.
+droppable(queue: ptr, id: int, data: ptr, n: int) -> int {
+    i = list.size(queue) - 1
+    while i >= 0 {
+        fv, _ = list.get_string(queue, i)
+        op, fid, draw_it, body = q_head_of_(fv)
+        if fid == id {
+            if op != "submit" || draw_it < 0 || body <= 0 { return 0 - 1 }
+            o = mem.long_to_ptr(mem.ptr_to_long(string.bytes(fv) as ptr) + (body as long))
+            if !redundant(o, data) { return 0 - 1 }
+            return i
+        }
+        i = i - 1
+    }
+    return 0 - 1
+}
+
+// The writer is handed another frame only while it has less than this
+// waiting, or nothing (may_hand).
+const AHEAD_BYTES = 262144
+
+// 1 when a frame of `next` bytes may be handed to the writer, which has
+// `ahead` bytes waiting: nothing waits, or the two stay under AHEAD_BYTES.
+// So a page faster than the helper leaves its batches in the queue, where
+// coalesce can drop them, and one large batch at most is the writer's.
+may_hand(ahead: long, next: int) -> int {
+    if ahead <= 0 { return 1 }
+    if ahead + (next as long) <= (AHEAD_BYTES as long) { return 1 }
+    return 0
+}
+
+// The bytes the queue holds.
+queued_bytes(queue: ptr) -> long {
+    t = 0 as long
+    i = 0
+    while i < list.size(queue) {
+        fv, _ = list.get_string(queue, i)
+        t = t + (string.length(fv) as long)
+        i = i + 1
+    }
+    return t
+}
+
+// 1 when the queue still holds a frame asking scene `id` for a picture (a
+// submit with draw 1, or a draw): the ask is not with the helper yet.
+asking(queue: ptr, id: int) -> int {
+    i = 0
+    while i < list.size(queue) {
+        fv, _ = list.get_string(queue, i)
+        op, fid, draw_it, _b = q_head_of_(fv)
+        if fid == id && (draw_it == 1 || op == "draw") { return 1 }
+        i = i + 1
+    }
+    return 0
 }

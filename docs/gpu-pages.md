@@ -106,6 +106,38 @@ asked for is sent with draw 0 (its meshes are kept) and, once the picture
 comes, `draw` asks for the latest. A page faster than the GPU drops
 pictures; it never falls behind.
 
+Nor do its batches pile up. The kernel's queue (`b.gfx_out`) hands a frame
+to the writer only while the writer has nothing waiting, or under 256 KB
+with it (`gfx.may_hand`): what the writer holds is the helper's (one frame
+may be half written, and past 16 MB waiting the helper is stopped as
+deaf), what waits in the queue is not sent yet. A batch for a scene whose
+last queued frame is an unsent batch replaces it when it makes it
+redundant (`gfx.coalesce`), that is, when the helper taking the newer
+alone ends as it would taking both. An `ae3d.batch` is a delta: its view,
+lights, draws, scene environment and background are each batch's whole,
+but its textures, meshes, instance sets and environments are the ones new
+or changed, kept by the helper till freed. So the older is dropped only if
+it frees nothing and the newer sends again, and does not free, every
+texture, mesh and environment it sends, and every instance set with the
+same count and at least the same parts (a set sent again with one part
+keeps the other, and with another count loses its colours). Only the
+scene's last queued frame is looked at, so nothing is reordered: an
+`open`, `draw` or `free` of the scene after a batch keeps it. If the
+dropped batch asked for the picture (draw 1), the newer asks instead; the
+ask was never sent, so the picture in flight is the newer's, and the
+picture's 3 s clock starts only once the ask leaves the queue. The
+instancing example with the accelerator routes on (cachyos, llvmpipe: a
+760 KB batch for every 2 to 4 ms of JavaScript, a picture in about 100 ms)
+had dropped 87 of its first 120 batches (`gfx.stats(scene).dropped`), none
+refused, where before its queue passed 16 MB and the helper was stopped. As a backstop, a batch
+that would take the queue past 8 MB (batches that are not redundant, each
+carrying a new mesh, say) is refused before it is taken, with a
+TypeError that says the helper is behind and nothing changed
+(`gfx.stats(scene).refused`): the helper and the scene go on. A page
+that keeps state of what it sent (three.js's `AeRenderer` marks a mesh
+sent as it writes the batch) must send that again after such a refusal;
+the AeRenderer does not yet.
+
 ### The swap to a shared buffer
 
 Pixels go in frames now. When std.ipc has its shared-memory buffer (a

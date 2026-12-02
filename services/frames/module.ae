@@ -31,7 +31,7 @@ import std.list
 import std.string
 import std.time (now_ms)
 
-exports (read, excerpt, writer, put, put_fd, pump, flush, grace, stalled, close_writer, OK, EOF, BROKE, FAILED, WRITE_MS)
+exports (read, excerpt, writer, put, put_fd, pump, flush, grace, waiting, stalled, close_writer, OK, EOF, BROKE, FAILED, WRITE_MS)
 
 // read's outcomes.
 const OK = 0       // (data, OK, "")
@@ -312,6 +312,14 @@ flush(h: ptr, ms: int) -> string {
         err = pump(h)
     }
     return err
+}
+
+// The bytes put and not yet taken by the peer (the frame being written's
+// rest and those behind it).
+waiting(h: ptr) -> long {
+    w = h as *Writer
+    if w.fw == null { return 0 }
+    return (w.queued as long) + ipc.frame_writer_pending(w.fw)
 }
 
 // 1 when the writer failed because the peer stopped reading.
