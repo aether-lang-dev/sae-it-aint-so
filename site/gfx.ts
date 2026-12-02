@@ -9,7 +9,7 @@ const { text, btn } = ui;
 text("gfx");
 
 // A cube of 8 corners and 12 triangles as mesh `id`, drawn `draws` times,
-// in ae3d.batch's layout (version 6, 32-bit words; with `lines` a line, its
+// in ae3d.batch's layout (version 7, 32-bit words; with `lines` a line, its
 // mesh's indices a pair, drawn by `material`): with `lit`, under an
 // ambient and a directional light, the mesh coloured when `coloured`, its
 // draws three.js's MeshStandardMaterial asking for the mesh's colours; with
@@ -19,28 +19,37 @@ text("gfx");
 // and each draw one of `drawn` instances of set `set` (4 by default); with
 // `envs`, those environments sent (version 6: each a scene, here one draw
 // of the cube with the basic material, seen from inside, `side` texels a
-// face, its draw's `envFlags`), `envFreed` freed, and the scene lit by
-// environment `env` (0 none).
+// face, its draw's `envFlags`; version 7: with `envSource` each made of
+// that texture instead, no scene, of `envKind`, 0 a PMREM, 1 a plain cube),
+// `envFreed` freed, the scene lit by environment `env` (0 none), its
+// background environment `back` (version 7; 0 none) at `blur`; with
+// `textureFlags` the texture's flags (1, sRGB, by default; with 16 an Ultra
+// HDR image's eleven words, its two images the file's first and last four
+// bytes); `normalMap` each draw's normal map (version 7's words); `tone`
+// the tone mapping.
 type Opts = { id?: number; magic?: number; lit?: boolean; coloured?: boolean; texture?: Uint8Array; map?: number; lines?: boolean; material?: number;
   instances?: number; parts?: number; drawn?: number; set?: number;
-  envs?: number[]; side?: number; envFlags?: number; envFreed?: number[]; env?: number };
+  envs?: number[]; side?: number; envFlags?: number; envFreed?: number[]; env?: number;
+  envSource?: number; envKind?: number; back?: number; blur?: number; textureFlags?: number; normalMap?: number; tone?: number };
 function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): Uint8Array {
   const { id = 1, magic = 0x31424541, lit = false, coloured = lit, texture, map = 0 } = o;
   const v = 8, ix = 36, lights = lit ? 2 : 0;
-  const tw = texture ? 3 + ((texture.length + 3) >> 2) : 0;
+  const tflags = o.textureFlags ?? 1, gain = (tflags & 16) !== 0;
+  const tw = texture ? 3 + (gain ? 11 : 0) + ((texture.length + 3) >> 2) : 0;
   const lineMesh = o.lines ?? false, lv = 2, lix = 2;
   const meshWords = lineMesh ? 4 + lv * 8 + lix : 4 + v * 8 + (coloured ? v * 3 : 0) + ix;
   const n = o.instances ?? 0, parts = o.parts ?? 3, drawn = o.drawn ?? 0;
   const setWords = n ? 3 + (parts & 1 ? n * 16 : 0) + (parts & 2 ? n * 3 : 0) : 0;
   const envs = o.envs ?? [], envFreed = o.envFreed ?? [];
-  const envWords = 1 + envs.length * (11 + 1 + 1 + 48) + 1 + envFreed.length + 11;
-  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + envWords + draws * 48;
+  const envSource = o.envSource ?? 0;
+  const envWords = 1 + envs.length * (13 + 1 + 1 + (envSource ? 0 : 86)) + 1 + envFreed.length + 11 + 13;
+  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + envWords + draws * 86;
   const buf = new ArrayBuffer(words * 4);
   const u = new Uint32Array(buf), f = new Float32Array(buf);
-  u[0] = magic; u[1] = 6; u[2] = words; u[3] = frame;
+  u[0] = magic; u[1] = 7; u[2] = words; u[3] = frame;
   for (let i = 0; i < 4; i++) { f[4 + i * 5] = 1; f[20 + i * 5] = 1; }   // view and lens: identity
   f[39] = 1;
-  f[41] = 1; f[46] = 1; f[47] = 2;   // no tone mapping, exposure 1; no fog
+  u[40] = o.tone ?? 0; f[41] = 1; f[46] = 1; f[47] = 2;   // the tone mapping (none), exposure 1; no fog
   let at = 48;
   u[at++] = lights;
   if (lit) {
@@ -49,7 +58,14 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
   }
   u[at++] = texture ? 1 : 0;
   if (texture) {
-    u[at++] = 5; u[at++] = texture.length; u[at++] = 1;
+    u[at++] = 5; u[at++] = texture.length; u[at++] = tflags;
+    if (gain) {
+      // its primary image and gain map (here the file's first and last four
+      // bytes), then the metadata: max 4, gamma 1, offsets 1, capacity 0 to 4
+      u[at] = 0; u[at + 1] = 4; u[at + 2] = texture.length - 4; u[at + 3] = 4;
+      f[at + 5] = 4; f[at + 6] = 1; f[at + 7] = 1; f[at + 8] = 1; f[at + 10] = 4;
+      at += 11;
+    }
     new Uint8Array(buf, at * 4, texture.length).set(texture);
     at += (texture.length + 3) >> 2;
   }
@@ -79,9 +95,11 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     if (parts & 2) { for (let i = 0; i < n * 3; i++) f[at + i] = 0.5; at += n * 3; }
   }
   u[at++] = 0;          // instance sets freed
-  u[at++] = envs.length;  // environments: id, side, sigma, near, far, position, clear; no lights; one draw
+  u[at++] = envs.length;  // environments: id, side, sigma, near, far, position, clear, source, kind; no lights; one draw
   for (const e of envs) {
-    u[at] = e; u[at + 1] = o.side ?? 64; f[at + 2] = 0.04; f[at + 3] = 0.1; f[at + 4] = 100; at += 11;
+    u[at] = e; u[at + 1] = o.side ?? 64;
+    if (envSource) { u[at + 11] = envSource; u[at + 12] = o.envKind ?? 0; at += 13; u[at++] = 0; u[at++] = 0; continue; }
+    f[at + 2] = 0.04; f[at + 3] = 0.1; f[at + 4] = 100; u[at + 12] = o.envKind ?? 0; at += 13;
     u[at++] = 0;
     u[at++] = 1;
     u[at] = id; u[at + 1] = 3; u[at + 2] = o.envFlags ?? 4; f[at + 3] = 1;
@@ -89,11 +107,13 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     f[at + 4 + 15] = 1;
     f[at + 20] = 2; f[at + 21] = 2; f[at + 22] = 2;      // its light, over 1
     f[at + 29] = 1; f[at + 33] = 1; f[at + 39] = 1; f[at + 43] = 1;
-    at += 48;
+    noMaps(f, at);
+    at += 86;
   }
   u[at++] = envFreed.length;
   for (const e of envFreed) u[at++] = e;
   u[at] = o.env ?? 0; f[at + 1] = 1; f[at + 2] = 1; f[at + 6] = 1; f[at + 10] = 1; at += 11;   // the scene's environment, intensity 1, no turn
+  u[at] = o.back ?? 0; f[at + 2] = o.blur ?? 0; f[at + 3] = 1; f[at + 4] = 1; f[at + 8] = 1; f[at + 12] = 1; at += 13;   // the background
   u[at++] = draws;
   for (let d = 0; d < draws; d++) {
     u[at] = id; u[at + 1] = o.material ?? (lit ? 2 : map ? 3 : 1); u[at + 2] = lit ? 2 : 0; f[at + 3] = 1;
@@ -103,9 +123,19 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     u[at + 28] = map; f[at + 29] = 1; f[at + 33] = 1;    // the map, its uv matrix the identity
     f[at + 39] = 1; f[at + 43] = 1;                      // no alpha map, its uv matrix the identity; no alpha test
     if (drawn) { u[at + 46] = o.set ?? 4; u[at + 47] = drawn; }   // instanced
-    at += 48;
+    noMaps(f, at);
+    u[at + 48] = o.normalMap ?? 0;
+    at += 86;
   }
   return new Uint8Array(buf);
+}
+
+// A draw's version 7 words (48 to 85): no normal, roughness, metalness,
+// occlusion or emissive map, each its uv matrix the identity, the normal
+// scale 1, the occlusion's intensity 1.
+function noMaps(f: Float32Array, at: number) {
+  for (const m of [48, 57, 64, 71, 79]) { f[at + m + 1] = 1; f[at + m + 5] = 1; }
+  f[at + 55] = 1; f[at + 56] = 1; f[at + 78] = 1;
 }
 
 const line = (s: { frame: number; meshes: number; vertices: number; triangles: number; draws: number; batches: number; drawn: boolean }) =>
@@ -185,6 +215,27 @@ print(`gfx environment, after the refusals ${line(gfx.stats(lighted))}, ${envs(g
 gfx.submit(lighted, batch(3, false, 1, { envFreed: [1] }));
 print(`gfx environment freed ${line(gfx.stats(lighted))}, ${envs(gfx.stats(lighted))}`);
 gfx.free(lighted);
+// Version 7: environments of a texture (an equirectangular image, three.js's
+// fromEquirectangular, and the plain cube a sharp background reads), a
+// background, ACES Filmic, a normal map; and their refusals.
+const sky7 = gfx.scene(64, 64);
+gfx.submit(sky7, batch(1, true, 1, { material: 2, texture: gif, envs: [1, 2], envSource: 5, env: 1, tone: 2 }));
+gfx.submit(sky7, batch(2, false, 1, { material: 2, env: 1, back: 1, blur: 0.5, tone: 2 }));
+print(`gfx environments of a texture ${line(gfx.stats(sky7))}, ${envs(gfx.stats(sky7))}`);
+gfx.submit(sky7, batch(3, false, 1, { material: 2, texture: gif, envs: [3], envSource: 5, envKind: 1, side: 1024, back: 3, normalMap: 5 }));
+print(`gfx a background of a plain cube ${line(gfx.stats(sky7))}, ${envs(gfx.stats(sky7))}`);
+refused("a plain cube blurred", () => gfx.submit(sky7, batch(4, false, 1, { material: 2, back: 3, blur: 0.5 })));
+refused("a scene lit by a plain cube", () => gfx.submit(sky7, batch(4, false, 1, { material: 2, env: 3 })));
+refused("a plain cube of a scene", () => gfx.submit(sky7, batch(4, false, 1, { envs: [4], envKind: 1 })));
+refused("a plain cube 2048 a side", () => gfx.submit(sky7, batch(4, false, 1, { envs: [4], envSource: 5, envKind: 1, side: 2048 })));
+refused("an environment of a texture it has not", () => gfx.submit(sky7, batch(4, false, 1, { envs: [4], envSource: 9 })));
+refused("a normal map on the basic material", () => gfx.submit(sky7, batch(4, false, 1, { material: 3, normalMap: 5 })));
+refused("an Ultra HDR image read as sRGB", () => gfx.submit(sky7, batch(4, false, 1, { texture: gif, textureFlags: 17 })));
+gfx.submit(sky7, batch(4, false, 1, { material: 2, texture: gif, textureFlags: 16 + 32 }));
+refused("a normal map of an Ultra HDR image's light", () => gfx.submit(sky7, batch(5, false, 1, { material: 2, normalMap: 5 })));
+refused("tone mapping 3", () => gfx.submit(sky7, batch(5, false, 1, { tone: 3 })));
+print(`gfx version 7, after the refusals ${line(gfx.stats(sky7))}, ${envs(gfx.stats(sky7))}`);
+gfx.free(sky7);
 print(`gfx after the refusals ${line(gfx.stats(scene))}`);
 const textured = gfx.scene(64, 64);
 gfx.submit(textured, batch(1, true, 1, { texture: gif, map: 5 }));

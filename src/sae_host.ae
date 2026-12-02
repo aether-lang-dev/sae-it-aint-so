@@ -7448,7 +7448,8 @@ sae_ui_image(p: *Page, this_val: int, argv: int) -> int {
 // GFX_DIM_MAX on either side, GFX_MESHES_MAX meshes, GFX_VERTICES_MAX
 // vertices, GFX_SETS_MAX instance sets, GFX_INSTANCES_MAX instances and
 // GFX_ENVIRONMENTS_MAX environments (three.js's PMREMs, each a cube of
-// GFX_ENV_SIDE_MAX texels a side at most) a page over all its scenes,
+// GFX_ENV_SIDE_MAX texels a side at most, or plain cubes of a texture for a
+// background, GFX_CUBE_SIDE_MAX a side at most) a page over all its scenes,
 // GFX_DRAWS_MAX draws (and as many in each environment's scene) and
 // GFX_BATCH_MAX bytes a batch. Over any is a TypeError saying which, and
 // the batch changes nothing.
@@ -7460,7 +7461,7 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 6
+const GFX_VERSION = 7
 const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far
 const GFX_LIGHT_WORDS = 44
 const GFX_LIGHTS_MAX = 8           // a batch's: 4 directional, 2 spot, 2 point and 1 hemisphere at most,
@@ -7470,23 +7471,33 @@ const GFX_POINT_MAX = 2
 const GFX_HEMISPHERE_MAX = 1
 const GFX_SLOTS_MAX = 2
 const GFX_SHADOW_SIDE_MAX = 4096   // a shadow map's width and height
-const GFX_DRAW_WORDS = 48
+const GFX_DRAW_WORDS = 86
 const GFX_SETS_MAX = 256           // a page's live instance sets, over all its scenes
 const GFX_INSTANCES_MAX = 131072   // a page's live instances (three.js's InstancedMesh), over all its scenes
 const GFX_INST_MATRICES = 1        // an instance set's parts: its matrices (16 words an instance),
 const GFX_INST_COLOURS = 2         //   its colours (3)
 const GFX_ENVIRONMENTS_MAX = 4     // a page's live environments (three.js's PMREMs), over all its scenes
-const GFX_ENV_HEAD_WORDS = 11      // an environment's id, side, sigma, near, far, position[3], clear[3]
+const GFX_ENV_HEAD_WORDS = 13      // an environment's id, side, sigma, near, far, position[3], clear[3], source, kind
 const GFX_ENV_SCENE_WORDS = 11     // the scene's environment: its id, intensity, rotation[9]
-const GFX_ENV_SIDE_MIN = 64        // an environment's cube's side: a power of two from these
+const GFX_BACKGROUND_WORDS = 13    // the background: its environment, flags, blurriness, intensity, rotation[9]
+const GFX_ENV_SIDE_MIN = 64        // a PMREM's cube's side: a power of two from these
 const GFX_ENV_SIDE_MAX = 512
+const GFX_CUBE_SIDE_MIN = 16       // a plain cube's (a sharp background's, made of a texture): a power of two from these
+const GFX_CUBE_SIDE_MAX = 1024
+const GFX_ENV_CUBE = 1             // an environment's kind: 0 three.js's PMREM, 1 a plain cube
+const GFX_TONE_MAX = 2             // tone mapping: 0 none, 1 NeutralToneMapping, 2 ACESFilmicToneMapping
+const GFX_GAIN_MAP = 16            // a texture's flag: an Ultra HDR image (GFX_GAIN_WORDS of metadata, then the file)
+const GFX_GAIN_WORDS = 11
+const GFX_MAPS_AT = 48             // a draw's words for its normal, roughness, metalness, occlusion and emissive maps
 const GFX_MATERIALS = 6            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
                                    //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial), 6: its MeshPhongMaterial
 const GFX_SKY = 5
 const GFX_BASIC = 3
 const GFX_NORMAL = 1
 const GFX_TEXTURES_MAX = 64        // a scene's live textures
-const GFX_TEXTURE_FLAGS = 7        // a texture's flags: 1 its colours are sRGB, 2 read without mipmaps, 4 magnified to the nearest texel
+const GFX_TEXTURE_FLAGS = 255      // a texture's flags: 1 its colours are sRGB, 2 read without mipmaps, 4 magnified to the nearest texel,
+                                   //   8 read flipped (flipY false), 16 an Ultra HDR image, 32 kept as half floats (with 16),
+                                   //   64, 128 held at its edges across, up
 const GFX_FLAGS = 127              // 1 both sides, 2 the mesh's colours, 4 its back side only, 8 casts shadows,
                                    //   16 receives them, 32 not tone mapped, 64 not fogged
 const GFX_MESH_COLOURS = 2         // a draw's flag: its mesh's colours
@@ -7527,6 +7538,8 @@ struct GfxScene {
 
 struct GfxTexture {
     id: long
+    gain: int        // a texture: 1 an Ultra HDR image's light (an environment's source only)
+    kind: int        // an environment: 0 a PMREM, 1 a plain cube
 }
 
 struct GfxSet {
@@ -7746,6 +7759,85 @@ gfx_mesh_words_(b: ptr, at: int) -> int {
     return size
 }
 
+// The words a texture section at word `at` takes: an Ultra HDR image's
+// metadata, then the file in words.
+gfx_texture_words_(b: ptr, at: int) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    head = 3
+    if (gfx_w_(b, at + 2) & (GFX_GAIN_MAP as long)) != 0 { head = 3 + GFX_GAIN_WORDS }
+    return head + ((gfx_w_(b, at + 1) + 3) / 4) as int
+}
+
+// Texture `id` as a draw or an environment may name it: -1 when it is not
+// sent in this batch nor live in the scene and kept, 1 for an Ultra HDR
+// image's light (an environment's source only), else 0.
+gfx_texture_kind_(s: *GfxScene, b: ptr, id: long) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    x = s.at_ as *GfxAt
+    j = x.tsent_at
+    q = 0
+    while q < x.tsent {
+        if gfx_w_(b, j) == id {
+            if (gfx_w_(b, j + 2) & (GFX_GAIN_MAP as long)) != 0 { return 1 }
+            return 0
+        }
+        j = j + gfx_texture_words_(b, j)
+        q = q + 1
+    }
+    tk = gfx_texture_at_(s, id)
+    if tk < 0 { return 0 - 1 }
+    q = 0
+    while q < x.tfreed {
+        if gfx_w_(b, x.tfreed_at + q) == id { return 0 - 1 }
+        q = q + 1
+    }
+    tv, _ = list.get(s.textures, tk)
+    return (tv as *GfxTexture).gain
+}
+
+// A draw's map at word `m` (`which` names it), its material taking it
+// (`takes`), its mesh coloured or not: "" or why not.
+gfx_map_refusal_(s: *GfxScene, b: ptr, m: int, takes: bool, coloured: bool, mid: long, which: string, what: string) -> string {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    id = gfx_w_(b, m)
+    if id == 0 { return "" }
+    if !takes { return "${what} has ${which}, which its material does not take" }
+    if coloured { return "${what} asks mesh ${mid} for ${which}'s uv, which its colours take" }
+    k = gfx_texture_kind_(s, b, id)
+    if k < 0 { return "${what} names texture ${id}, which the scene has not" }
+    if k == 1 { return "${what} names texture ${id} for ${which}, an Ultra HDR image's light, which only an environment reads" }
+    return ""
+}
+
+// Whether the float at word `i` is a number (not NaN, not over 1e30 either way).
+gfx_number_(b: ptr, i: int) -> bool {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    v = mem.get_float32(b, i * 4)
+    return v >= 0.0 - 1.0e30 && v <= 1.0e30
+}
+
+// Environment `id` after the batch's environments (`esent` at `esent_at`)
+// and frees: its kind, or -1 when the scene would not have it.
+gfx_env_kind_(s: *GfxScene, b: ptr, esent_at: int, esent: int, efreed_at: int, efreed: int, id: long) -> int {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    j = esent_at
+    q = 0
+    while q < esent {
+        if gfx_w_(b, j) == id { return gfx_w_(b, j + 12) as int }
+        j = j + gfx_env_words_(b, j)
+        q = q + 1
+    }
+    ek = gfx_env_at_(s, id)
+    if ek < 0 { return 0 - 1 }
+    q = 0
+    while q < efreed {
+        if gfx_w_(b, efreed_at + q) == id { return 0 - 1 }
+        q = q + 1
+    }
+    ev, _ = list.get(s.envs, ek)
+    return (ev as *GfxTexture).kind
+}
+
 // The `n` lights at word `at` checked (`what` names them in a refusal):
 // their kinds, shadows and maps, and how many of each. An environment's
 // (`env`) cast no shadow and project no map.
@@ -7841,33 +7933,29 @@ gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
         if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "${what} asks for its mesh's colours, which its material does not take" }
         if !coloured { return "${what} asks for mesh ${id}'s colours, which it has none of" }
     }
-    map = gfx_w_(b, d + 28)
-    if map != 0 {
-        if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "${what} has a map, which its material does not take" }
-        if coloured { return "${what} asks mesh ${id} for a map's uv, which its colours take" }
-        mapped = false
-        j = x.tsent_at
-        q = 0
-        while q < x.tsent && !mapped {
-            if gfx_w_(b, j) == map { mapped = true }
-            j = j + 3 + ((gfx_w_(b, j + 1) + 3) / 4) as int
-            q = q + 1
+    // The maps: the colour map and alpha map (any material but the normal
+    // and the sky), the normal, occlusion and emissive maps (the standard,
+    // Lambert and Phong), the roughness and metalness maps (the standard),
+    // each a texture the scene has that is not an Ultra HDR image's light,
+    // none on a coloured mesh; the normal scale, occlusion intensity and
+    // the maps' uv rows numbers.
+    plain = material != (GFX_NORMAL as long) && material != (GFX_SKY as long)
+    lit = material == 2 || material == 4 || material == 6
+    standard = material == 2
+    mwhy = gfx_map_refusal_(s, b, d + 28, plain, coloured, id, "a map", what)
+    if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + 38, plain, coloured, id, "an alpha map", what) }
+    if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT, lit, coloured, id, "a normal map", what) }
+    if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT + 9, standard, coloured, id, "a roughness map", what) }
+    if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT + 16, standard, coloured, id, "a metalness map", what) }
+    if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT + 23, lit, coloured, id, "an occlusion map", what) }
+    if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT + 31, lit, coloured, id, "an emissive map", what) }
+    if mwhy != "" { return mwhy }
+    q = GFX_MAPS_AT
+    while q < GFX_DRAW_WORDS {
+        if q != GFX_MAPS_AT && q != GFX_MAPS_AT + 9 && q != GFX_MAPS_AT + 16 && q != GFX_MAPS_AT + 23 && q != GFX_MAPS_AT + 31 && !gfx_number_(b, d + q) {
+            return "${what}'s maps' uv rows, normal scale or occlusion intensity are not numbers"
         }
-        if !mapped && gfx_texture_at_(s, map) >= 0 {
-            mapped = true
-            q = 0
-            while q < x.tfreed {
-                if gfx_w_(b, x.tfreed_at + q) == map { mapped = false }
-                q = q + 1
-            }
-        }
-        if !mapped { return "${what} names texture ${map}, which the scene has not" }
-    }
-    amap = gfx_w_(b, d + 38)
-    if amap != 0 {
-        if material == (GFX_NORMAL as long) || material == (GFX_SKY as long) { return "${what} has an alpha map, which its material does not take" }
-        if coloured { return "${what} asks mesh ${id} for an alpha map's uv, which its colours take" }
-        if !gfx_texture_named_(s, b, x.tsent_at, x.tsent, x.tfreed_at, x.tfreed, amap) { return "${what} names texture ${amap}, which the scene has not" }
+        q = q + 1
     }
     iset = gfx_w_(b, d + 46)
     drawn = gfx_w_(b, d + 47)
@@ -7902,7 +7990,7 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         vertices = vertices + (mv as *GfxMesh).vertices
         k = k + 1
     }
-    if gfx_w_(b, 40) > 1 { return "gfx.submit: tone mapping ${gfx_w_(b, 40)} is not one there is" }
+    if gfx_w_(b, 40) > (GFX_TONE_MAX as long) { return "gfx.submit: tone mapping ${gfx_w_(b, 40)} is not one there is" }
     if gfx_w_(b, 42) > 1 { return "gfx.submit: fog ${gfx_w_(b, 42)} is not one there is" }
     at = GFX_HEADER_WORDS
     lights = gfx_w_(b, at)
@@ -7927,17 +8015,42 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         tn = gfx_w_(b, at + 1)
         if tid == 0 { return "gfx.submit: texture ${k} has id 0" }
         if tn == 0 || tn > (GFX_BATCH_MAX as long) { return "gfx.submit: texture ${tid} has ${tn} bytes" }
-        if gfx_w_(b, at + 2) > (GFX_TEXTURE_FLAGS as long) { return "gfx.submit: texture ${tid}'s flags ${gfx_w_(b, at + 2)}" }
-        if (at as long) + 3 + (tn + 3) / 4 > (words as long) { return "gfx.submit: texture ${tid} runs past the end" }
+        tf = gfx_w_(b, at + 2)
+        if tf > (GFX_TEXTURE_FLAGS as long) { return "gfx.submit: texture ${tid}'s flags ${tf}" }
+        thead = 3 as long
+        if (tf & (GFX_GAIN_MAP as long)) != 0 { thead = (3 + GFX_GAIN_WORDS) as long }
+        if (at as long) + thead + (tn + 3) / 4 > (words as long) { return "gfx.submit: texture ${tid} runs past the end" }
+        if (tf & (GFX_GAIN_MAP as long)) != 0 {
+            // An Ultra HDR image (three.js's UltraHDRLoader's): its two
+            // JPEGs inside the file, its metadata numbers the loader can
+            // work with; not sRGB, nearest or flipped.
+            if (tf & 13) != 0 { return "gfx.submit: texture ${tid} is an Ultra HDR image and sRGB, nearest or flipped" }
+            q = 0
+            while q < 2 {
+                off = gfx_w_(b, at + 3 + q * 2)
+                len = gfx_w_(b, at + 4 + q * 2)
+                if len < 4 || off + len > tn { return "gfx.submit: texture ${tid}'s image ${q} (${len} bytes at ${off}) is not inside its ${tn} bytes" }
+                q = q + 1
+            }
+            q = 7
+            while q < 14 {
+                if !gfx_number_(b, at + q) { return "gfx.submit: texture ${tid}'s gain map metadata is not numbers" }
+                q = q + 1
+            }
+            if !(mem.get_float32(b, (at + 9) * 4) > 0.0) { return "gfx.submit: texture ${tid}'s gain map gamma is not over 0" }
+            if !(mem.get_float32(b, (at + 13) * 4) > mem.get_float32(b, (at + 12) * 4)) { return "gfx.submit: texture ${tid}'s HDR capacity max is not over its min" }
+        } else if (tf & 32) != 0 {
+            return "gfx.submit: texture ${tid} asks for half floats, which only an Ultra HDR image's light is kept as"
+        }
         j = tsent_at
         q = 0
         while q < k {
             if gfx_w_(b, j) == tid { return "gfx.submit: texture ${tid} sent twice" }
-            j = j + 3 + ((gfx_w_(b, j + 1) + 3) / 4) as int
+            j = j + gfx_texture_words_(b, j)
             q = q + 1
         }
         if gfx_texture_at_(s, tid) < 0 { tlive = tlive + 1 }
-        at = at + 3 + ((tn + 3) / 4) as int
+        at = at + gfx_texture_words_(b, at)
         k = k + 1
     }
     if at + 1 > words { return "gfx.submit: the batch ends before its texture frees" }
@@ -7959,6 +8072,9 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         lmap = gfx_w_(b, lights_at + k * GFX_LIGHT_WORDS + 17)
         if lmap != 0 && !gfx_texture_named_(s, b, tsent_at, tsent, tfreed_at, tfreed, lmap) {
             return "gfx.submit: light ${k} names texture ${lmap}, which the scene has not"
+        }
+        if lmap != 0 && gfx_texture_gain_(s, b, tsent_at, tsent, lmap) {
+            return "gfx.submit: light ${k} names texture ${lmap}, an Ultra HDR image's light, which only an environment reads"
         }
         k = k + 1
     }
@@ -8129,20 +8245,40 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         if at + GFX_ENV_HEAD_WORDS + 1 > words { return "gfx.submit: environment ${k} runs past the end" }
         eid = gfx_w_(b, at)
         side = gfx_w_(b, at + 1)
+        source = gfx_w_(b, at + 11)
+        ekind = gfx_w_(b, at + 12)
         if eid == 0 { return "gfx.submit: environment ${k} has id 0" }
-        if side < (GFX_ENV_SIDE_MIN as long) || side > (GFX_ENV_SIDE_MAX as long) || (side & (side - 1)) != 0 {
+        if ekind > (GFX_ENV_CUBE as long) { return "gfx.submit: environment ${eid}'s kind ${ekind} is not one there is" }
+        if ekind == (GFX_ENV_CUBE as long) {
+            // A plain cube (a sharp background's), of a texture only.
+            if source == 0 { return "gfx.submit: environment ${eid} is a plain cube of a scene; a plain cube is made of a texture" }
+            if side < (GFX_CUBE_SIDE_MIN as long) || side > (GFX_CUBE_SIDE_MAX as long) || (side & (side - 1)) != 0 {
+                return "gfx.submit: environment ${eid}'s side ${side} is not a power of two from ${GFX_CUBE_SIDE_MIN} to ${GFX_CUBE_SIDE_MAX}"
+            }
+        } else if side < (GFX_ENV_SIDE_MIN as long) || side > (GFX_ENV_SIDE_MAX as long) || (side & (side - 1)) != 0 {
             return "gfx.submit: environment ${eid}'s side ${side} is not a power of two from ${GFX_ENV_SIDE_MIN} to ${GFX_ENV_SIDE_MAX}"
         }
-        sigma = mem.get_float32(b, (at + 2) * 4)
-        near = mem.get_float32(b, (at + 3) * 4)
-        far = mem.get_float32(b, (at + 4) * 4)
-        if !(sigma >= 0.0 && sigma <= 1000.0) { return "gfx.submit: environment ${eid}'s sigma ${sigma} is not 0 to 1000" }
-        if !(near > 0.0) || !(far > near) || !(far < 1.0e30) { return "gfx.submit: environment ${eid}'s near ${near} and far ${far}" }
-        q = 5
-        while q < GFX_ENV_HEAD_WORDS {
-            v = mem.get_float32(b, (at + q) * 4)
-            if !(v >= 0.0 - 1.0e30 && v <= 1.0e30) { return "gfx.submit: environment ${eid}'s position or clear colour is not a number" }
-            q = q + 1
+        if source == 0 {
+            sigma = mem.get_float32(b, (at + 2) * 4)
+            near = mem.get_float32(b, (at + 3) * 4)
+            far = mem.get_float32(b, (at + 4) * 4)
+            if !(sigma >= 0.0 && sigma <= 1000.0) { return "gfx.submit: environment ${eid}'s sigma ${sigma} is not 0 to 1000" }
+            if !(near > 0.0) || !(far > near) || !(far < 1.0e30) { return "gfx.submit: environment ${eid}'s near ${near} and far ${far}" }
+            q = 5
+            while q < 11 {
+                v = mem.get_float32(b, (at + q) * 4)
+                if !(v >= 0.0 - 1.0e30 && v <= 1.0e30) { return "gfx.submit: environment ${eid}'s position or clear colour is not a number" }
+                q = q + 1
+            }
+        } else {
+            // Of an equirectangular texture the scene has: no sigma, near,
+            // far, position or clear, no lights or draws.
+            q = 2
+            while q < 11 {
+                if gfx_w_(b, at + q) != 0 { return "gfx.submit: environment ${eid} is made of texture ${source}, and its sigma, near, far, position or clear is not 0" }
+                q = q + 1
+            }
+            if gfx_texture_kind_(s, b, source) < 0 { return "gfx.submit: environment ${eid} is made of texture ${source}, which the scene has not" }
         }
         j = esent_at
         q = 0
@@ -8155,12 +8291,14 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         l_at = at + GFX_ENV_HEAD_WORDS
         el = gfx_w_(b, l_at)
         if el > (GFX_LIGHTS_MAX as long) { return "gfx.submit: environment ${eid} has ${el} lights, over the ${GFX_LIGHTS_MAX} limit" }
+        if source != 0 && el != 0 { return "gfx.submit: environment ${eid} is made of texture ${source}, and has lights" }
         if (l_at as long) + 1 + el * (GFX_LIGHT_WORDS as long) + 1 > (words as long) { return "gfx.submit: environment ${eid}'s lights run past the end" }
         lwhy = gfx_lights_refusal_(b, l_at + 1, el as int, "gfx.submit: environment ${eid}'s light", true)
         if lwhy != "" { return lwhy }
         d_at = l_at + 1 + (el as int) * GFX_LIGHT_WORDS
         ed = gfx_w_(b, d_at)
         if ed > (GFX_DRAWS_MAX as long) { return "gfx.submit: environment ${eid} has ${ed} draws, over the ${GFX_DRAWS_MAX} limit" }
+        if source != 0 && ed != 0 { return "gfx.submit: environment ${eid} is made of texture ${source}, and has draws" }
         if (d_at as long) + 1 + ed * (GFX_DRAW_WORDS as long) > (words as long) { return "gfx.submit: environment ${eid}'s draws run past the end" }
         q = 0
         while (q as long) < ed {
@@ -8187,26 +8325,12 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
     }
     at = at + efreed
     if gfx_envs_used_(p, s) + elive > GFX_ENVIRONMENTS_MAX { return "gfx.submit: this page's scenes would hold ${gfx_envs_used_(p, s) + elive} environments, over the ${GFX_ENVIRONMENTS_MAX} limit" }
-    if at + GFX_ENV_SCENE_WORDS + 1 > words { return "gfx.submit: the batch ends before its scene's environment" }
+    if at + GFX_ENV_SCENE_WORDS + GFX_BACKGROUND_WORDS + 1 > words { return "gfx.submit: the batch ends before its scene's environment and background" }
     eid = gfx_w_(b, at)
     if eid != 0 {
-        named = false
-        j = esent_at
-        q = 0
-        while q < esent {
-            if gfx_w_(b, j) == eid { named = true }
-            j = j + gfx_env_words_(b, j)
-            q = q + 1
-        }
-        if !named && gfx_env_at_(s, eid) >= 0 {
-            named = true
-            q = 0
-            while q < efreed {
-                if gfx_w_(b, efreed_at + q) == eid { named = false }
-                q = q + 1
-            }
-        }
-        if !named { return "gfx.submit: the scene's environment ${eid} is not one the scene has" }
+        named = gfx_env_kind_(s, b, esent_at, esent, efreed_at, efreed, eid)
+        if named < 0 { return "gfx.submit: the scene's environment ${eid} is not one the scene has" }
+        if named == GFX_ENV_CUBE { return "gfx.submit: the scene's environment ${eid} is a plain cube, not a PMREM" }
     }
     q = 1
     while q < GFX_ENV_SCENE_WORDS {
@@ -8215,6 +8339,27 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         q = q + 1
     }
     at = at + GFX_ENV_SCENE_WORDS
+    // The background: an environment the scene has (a plain cube read
+    // unblurred), its flags (1 not tone mapped), blurriness 0 to 1,
+    // intensity and rotation numbers.
+    bid = gfx_w_(b, at)
+    bflags = gfx_w_(b, at + 1)
+    blur = mem.get_float32(b, (at + 2) * 4)
+    if bflags > 1 { return "gfx.submit: the background's flags ${bflags}" }
+    if !(blur >= 0.0 && blur <= 1.0) { return "gfx.submit: the background's blurriness ${blur} is not 0 to 1" }
+    if bid != 0 {
+        bkind = gfx_env_kind_(s, b, esent_at, esent, efreed_at, efreed, bid)
+        if bkind < 0 { return "gfx.submit: the background's environment ${bid} is not one the scene has" }
+        if bkind == GFX_ENV_CUBE && blur != 0.0 { return "gfx.submit: the background is plain cube ${bid}, blurred; only a PMREM is read blurred" }
+    } else if bflags != 0 || blur != 0.0 {
+        return "gfx.submit: the scene has no background, and its background's flags or blurriness are not 0"
+    }
+    q = 3
+    while q < GFX_BACKGROUND_WORDS {
+        if !gfx_number_(b, at + q) { return "gfx.submit: the background's intensity or rotation is not a number" }
+        q = q + 1
+    }
+    at = at + GFX_BACKGROUND_WORDS
     draws = gfx_w_(b, at)
     at = at + 1
     if draws > (GFX_DRAWS_MAX as long) { return "gfx.submit: ${draws} draws, over the ${GFX_DRAWS_MAX} limit a batch" }
@@ -8267,7 +8412,7 @@ gfx_texture_named_(s: *GfxScene, b: ptr, tsent_at: int, tsent: int, tfreed_at: i
     q = 0
     while q < tsent {
         if gfx_w_(b, j) == id { return true }
-        j = j + 3 + ((gfx_w_(b, j + 1) + 3) / 4) as int
+        j = j + gfx_texture_words_(b, j)
         q = q + 1
     }
     if gfx_texture_at_(s, id) < 0 { return false }
@@ -8277,6 +8422,23 @@ gfx_texture_named_(s: *GfxScene, b: ptr, tsent_at: int, tsent: int, tfreed_at: i
         q = q + 1
     }
     return true
+}
+
+// Whether texture `id` (named, sent in this batch or live) is an Ultra HDR
+// image's light.
+gfx_texture_gain_(s: *GfxScene, b: ptr, tsent_at: int, tsent: int, id: long) -> bool {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    j = tsent_at
+    q = 0
+    while q < tsent {
+        if gfx_w_(b, j) == id { return (gfx_w_(b, j + 2) & (GFX_GAIN_MAP as long)) != 0 }
+        j = j + gfx_texture_words_(b, j)
+        q = q + 1
+    }
+    tk = gfx_texture_at_(s, id)
+    if tk < 0 { return false }
+    tv, _ = list.get(s.textures, tk)
+    return (tv as *GfxTexture).gain == 1
 }
 
 // Where texture `id` is in the scene's live textures, or -1.
@@ -8301,12 +8463,19 @@ gfx_take_(s: *GfxScene, b: ptr, n: int) {
     k = 0
     while k < tsent {
         tid = gfx_w_(b, at)
-        if gfx_texture_at_(s, tid) < 0 {
+        t = null as *GfxTexture
+        tk = gfx_texture_at_(s, tid)
+        if tk < 0 {
             t = heap.new(GfxTexture)
             t.id = tid
             list.add(s.textures, t as ptr)
+        } else {
+            tv, _ = list.get(s.textures, tk)
+            t = tv as *GfxTexture
         }
-        at = at + 3 + ((gfx_w_(b, at + 1) + 3) / 4) as int
+        t.gain = 0
+        if (gfx_w_(b, at + 2) & (GFX_GAIN_MAP as long)) != 0 { t.gain = 1 }
+        at = at + gfx_texture_words_(b, at)
         k = k + 1
     }
     tfreed = gfx_w_(b, at) as int
@@ -8398,12 +8567,21 @@ gfx_take_(s: *GfxScene, b: ptr, n: int) {
         eid = gfx_w_(b, at)
         sd = (gfx_w_(b, at + 1) as int) / 256
         if sd < 1 { sd = 1 }
+        // A PMREM's filtering grows with its faces' texels; a plain cube is
+        // one pass, then its mipmaps.
+        if gfx_w_(b, at + 12) == (GFX_ENV_CUBE as long) { sd = 1 }
         s.env_allow = s.env_allow + GFX_ENV_MS * sd * sd
-        if gfx_env_at_(s, eid) < 0 {
+        e = null as *GfxTexture
+        ek = gfx_env_at_(s, eid)
+        if ek < 0 {
             e = heap.new(GfxTexture)
             e.id = eid
             list.add(s.envs, e as ptr)
+        } else {
+            ev0, _ = list.get(s.envs, ek)
+            e = ev0 as *GfxTexture
         }
+        e.kind = gfx_w_(b, at + 12) as int
         at = at + gfx_env_words_(b, at)
         k = k + 1
     }
@@ -8417,7 +8595,7 @@ gfx_take_(s: *GfxScene, b: ptr, n: int) {
         list.list_remove(s.envs, ek)
         k = k + 1
     }
-    at = at + efreed + GFX_ENV_SCENE_WORDS
+    at = at + efreed + GFX_ENV_SCENE_WORDS + GFX_BACKGROUND_WORDS
     s.draws = gfx_w_(b, at) as int
     s.frame = gfx_w_(b, 3)
     s.batches = s.batches + 1
@@ -8543,8 +8721,8 @@ sae_gfx_free(p: *Page, this_val: int, argv: int) -> int {
 // A picture not back within GFX_FRAME_MS is a hung helper: it is killed,
 // but a batch carrying environments (three.js's PMREMs, which the helper
 // makes when it takes the batch, once) earns GFX_ENV_MS more for each, a
-// cube of 256 a side (four times that for 512), till a picture of it or a
-// later frame comes; every scene's pictures wait behind it, and so do the
+// PMREM of 256 a side (four times that for 512; a plain cube, one pass
+// and its mipmaps, once), till a picture of it or a later frame comes; every scene's pictures wait behind it, and so do the
 // frames sent meanwhile (the writer's own bound is held off as long:
 // gfx.grace). A
 // helper that dies, hangs or breaks the protocol loses every scene it drew

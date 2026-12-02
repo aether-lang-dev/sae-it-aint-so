@@ -5,9 +5,12 @@
 #   gfx/build.sh                         # against the sibling checkout ../ae3d
 #   AE3D_DIR=/path/to/ae3d gfx/build.sh  # against another (a worktree of a branch)
 #
-# ae3d needs ae3d.batch at version 6 (environments: a scene the helper
-# makes three.js's PMREM of, and the scene lit by it, aether-lang-dev/ae3d#1219;
-# version 5, instanced
+# ae3d needs ae3d.batch at version 7 (the standard material's normal,
+# roughness, metalness, occlusion and emissive maps, Ultra HDR images,
+# environments of an equirectangular texture, a background drawn from one,
+# ACES Filmic, on branch feat/batch-gltf-maps till its PR merges; version 6,
+# environments: a scene the helper makes three.js's PMREM of, and the scene
+# lit by it, was aether-lang-dev/ae3d#1219; version 5, instanced
 # draws, instance sets of matrices and colours, a draw of some of a set's
 # instances, was aether-lang-dev/ae3d#1218; version 4,
 # point lights and their cube shadows,
@@ -26,9 +29,10 @@ if [ ! -f "$AE3D_DIR/src/ae3d/batch/module.ae" ]; then
     echo "gfx/build.sh: $AE3D_DIR has no ae3d.batch (aether-lang-dev/ae3d#1102); set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
-if ! grep -q '^const VERSION = 6$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const HEADER_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
-   ! grep -q '^const DRAW_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const ENV_HEAD_WORDS = 11 ' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
-    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 6 with a 48-word header, 48-word draws and 11-word environments, which sae checks pages' batches against; set AE3D_DIR to an ae3d checkout with it" >&2
+if ! grep -q '^const VERSION = 7$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const HEADER_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
+   ! grep -q '^const DRAW_WORDS = 86$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const ENV_HEAD_WORDS = 13 ' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
+   ! grep -q '^const BACKGROUND_WORDS = 13 ' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
+    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 7 with a 48-word header, 86-word draws, 13-word environments and a 13-word background, which sae checks pages' batches against; set AE3D_DIR to an ae3d checkout with it (feat/batch-gltf-maps till it merges)" >&2
     exit 2
 fi
 if [ ! -f "$AE3D_DIR/deps/aephysics/aether.toml" ]; then
