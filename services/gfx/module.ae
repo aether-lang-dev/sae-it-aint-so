@@ -375,14 +375,16 @@ stop(h: ptr) {
 // the ids it frees. So an unsent batch is dropped only when the next one for
 // its scene leaves the helper as it would have been with both (coalesce).
 
-// ae3d.batch's layout (version 8, ae3d's src/ae3d/batch/module.ae), as much
+// ae3d.batch's layout (version 9, ae3d's src/ae3d/batch/module.ae), as much
 // of it as finding the sections takes.
 const B_HEADER_WORDS = 48
 const B_LIGHT_WORDS = 44
-const B_DRAW_WORDS = 86
+const B_DRAW_WORDS = 97
 const B_ENV_HEAD_WORDS = 13
 const B_GAIN_MAP = 16              // a texture's flag: GAIN_WORDS more words before the file
 const B_GAIN_WORDS = 11
+const B_CUBE = 256                 // a texture's flag: a cube texture, CUBE_WORDS more words before its files
+const B_CUBE_WORDS = 12
 const B_COLOURS = 1                // a mesh's attributes: colours (3 words a vertex)
 const B_BARE = 8                   //   no normals or uv (5 words a vertex fewer)
 const B_MATRICES = 1               // an instance set's parts: matrices (16 an instance)
@@ -415,6 +417,7 @@ q_w_(b: ptr, i: int) -> long {
 q_texture_words_(b: ptr, at: int) -> int {
     head = 3
     if (q_w_(b, at + 2) & (B_GAIN_MAP as long)) != 0 { head = 3 + B_GAIN_WORDS }
+    if (q_w_(b, at + 2) & (B_CUBE as long)) != 0 { head = 3 + B_CUBE_WORDS }
     return head + ((q_w_(b, at + 1) + 3) / 4) as int
 }
 
