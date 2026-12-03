@@ -7470,8 +7470,9 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 9
-const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far
+const GFX_VERSION = 10
+const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far (a FogExp2's density, 0)
+const GFX_FOG_EXP2 = 2             // the fog: 0 none, 1 three.js's Fog, 2 its FogExp2 (version 10)
 const GFX_LIGHT_WORDS = 44
 const GFX_LIGHTS_MAX = 8           // a batch's: 4 directional, 2 spot, 2 point and 1 hemisphere at most,
 const GFX_DIRECTIONAL_MAX = 4      //   2 of them casting shadows or projecting maps
@@ -7499,6 +7500,9 @@ const GFX_GAIN_MAP = 16            // a texture's flag: an Ultra HDR image (GFX_
 const GFX_GAIN_WORDS = 11
 const GFX_CUBE_TEXTURE = 256       // a texture's flag: a cube texture, three.js's CubeTexture (GFX_CUBE_WORDS, its faces' places, then six image files)
 const GFX_CUBE_WORDS = 12
+const GFX_PIXELS = 512             // a texture's flag: its RGBA pixels as they are (version 10: three.js's DataTexture, a CanvasTexture's pixels),
+const GFX_PIXEL_WORDS = 2          //   its width and height first, then width * height * 4 bytes
+const GFX_PIXELS_SIDE_MAX = 8192   // a texture of pixels' width and height (ae3d's MAX_TEXTURE_SIDE)
 const GFX_DRAW_ENV = 86            // a draw's own environment's words (three.js's material.envMap): GFX_ENV_SCENE_WORDS of them
 const GFX_MAPS_AT = 48             // a draw's words for its normal, roughness, metalness, occlusion and emissive maps
 const GFX_MATERIALS = 6            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
@@ -7507,9 +7511,10 @@ const GFX_SKY = 5
 const GFX_BASIC = 3
 const GFX_NORMAL = 1
 const GFX_TEXTURES_MAX = 64        // a scene's live textures
-const GFX_TEXTURE_FLAGS = 511      // a texture's flags: 1 its colours are sRGB, 2 read without mipmaps, 4 magnified to the nearest texel,
+const GFX_TEXTURE_FLAGS = 1023     // a texture's flags: 1 its colours are sRGB, 2 read without mipmaps, 4 magnified to the nearest texel,
                                    //   8 read flipped (flipY false), 16 an Ultra HDR image, 32 kept as half floats (with 16),
-                                   //   64, 128 held at its edges across, up, 256 a cube texture (with no other but 1)
+                                   //   64, 128 held at its edges across, up, 256 a cube texture (with no other but 1),
+                                   //   512 pixels (not with 16, 32 or 256)
 const GFX_FLAGS = 511              // 1 both sides, 2 the mesh's colours, 4 its back side only, 8 casts shadows,
                                    //   16 receives them, 32 not tone mapped, 64 not fogged, 128 blended over
                                    //   (three.js's NormalBlending), 256 added (its AdditiveBlending)
@@ -7788,6 +7793,7 @@ gfx_texture_words_(b: ptr, at: int) -> int {
     head = 3
     if (gfx_w_(b, at + 2) & (GFX_GAIN_MAP as long)) != 0 { head = 3 + GFX_GAIN_WORDS }
     if (gfx_w_(b, at + 2) & (GFX_CUBE_TEXTURE as long)) != 0 { head = 3 + GFX_CUBE_WORDS }
+    if (gfx_w_(b, at + 2) & (GFX_PIXELS as long)) != 0 { head = 3 + GFX_PIXEL_WORDS }
     return head + ((gfx_w_(b, at + 1) + 3) / 4) as int
 }
 
@@ -8040,7 +8046,10 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         k = k + 1
     }
     if gfx_w_(b, 40) > (GFX_TONE_MAX as long) { return "gfx.submit: tone mapping ${gfx_w_(b, 40)} is not one there is" }
-    if gfx_w_(b, 42) > 1 { return "gfx.submit: fog ${gfx_w_(b, 42)} is not one there is" }
+    if gfx_w_(b, 42) > (GFX_FOG_EXP2 as long) { return "gfx.submit: fog ${gfx_w_(b, 42)} is not one there is" }
+    if gfx_w_(b, 42) == (GFX_FOG_EXP2 as long) && !(gfx_number_(b, 46) && mem.get_float32(b, 46 * 4) >= 0.0) {
+        return "gfx.submit: the FogExp2's density ${mem.get_float32(b, 46 * 4)} is not a number at least 0"
+    }
     at = GFX_HEADER_WORDS
     lights = gfx_w_(b, at)
     at = at + 1
@@ -8081,6 +8090,18 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
                 if len < 4 || off + len > tn { return "gfx.submit: texture ${tid}'s face ${q} (${len} bytes at ${off}) is not inside its ${tn} bytes" }
                 q = q + 1
             }
+        }
+        if (tf & (GFX_PIXELS as long)) != 0 {
+            // Its pixels as they are (three.js's DataTexture of RGBA bytes,
+            // a CanvasTexture's pixels): its width and height, four bytes a
+            // pixel; not an Ultra HDR image, half floats or a cube.
+            if (tf & ((GFX_GAIN_MAP + 32 + GFX_CUBE_TEXTURE) as long)) != 0 { return "gfx.submit: texture ${tid} is pixels with flags ${tf}; pixels are not an Ultra HDR image, half floats or a cube" }
+            thead = (3 + GFX_PIXEL_WORDS) as long
+            if (at as long) + thead > (words as long) { return "gfx.submit: texture ${tid} runs past the end" }
+            pw = gfx_w_(b, at + 3)
+            ph = gfx_w_(b, at + 4)
+            if pw < 1 || ph < 1 || pw > (GFX_PIXELS_SIDE_MAX as long) || ph > (GFX_PIXELS_SIDE_MAX as long) { return "gfx.submit: texture ${tid} is ${pw} by ${ph} pixels, not 1 to ${GFX_PIXELS_SIDE_MAX} a side" }
+            if tn != pw * ph * 4 { return "gfx.submit: texture ${tid} is ${pw} by ${ph} pixels in ${tn} bytes, not ${pw * ph * 4}" }
         }
         if (at as long) + thead + (tn + 3) / 4 > (words as long) { return "gfx.submit: texture ${tid} runs past the end" }
         if (tf & (GFX_GAIN_MAP as long)) != 0 {

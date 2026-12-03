@@ -5,8 +5,10 @@
 #   gfx/build.sh                         # against the sibling checkout ../ae3d
 #   AE3D_DIR=/path/to/ae3d gfx/build.sh  # against another (a worktree of a branch)
 #
-# ae3d needs ae3d.batch at version 9 (cube textures, environments of one,
-# a draw's own environment, aether-lang-dev/ae3d#1227;
+# ae3d needs ae3d.batch at version 10 (three.js's FogExp2, and textures of
+# pixels sent as they are: a DataTexture's, a CanvasTexture's, aether-lang-dev/ae3d
+# #1229, feat/batch-fog, AE3D_DIR at it until it merges; version 9, cube textures, environments of one,
+# a draw's own environment, was aether-lang-dev/ae3d#1227;
 # version 8, points, bare meshes, normal and
 # additive blending, aether-lang-dev/ae3d#1226; version 7,
 # the standard material's normal,
@@ -33,10 +35,10 @@ if [ ! -f "$AE3D_DIR/src/ae3d/batch/module.ae" ]; then
     echo "gfx/build.sh: $AE3D_DIR has no ae3d.batch (aether-lang-dev/ae3d#1102); set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
-if ! grep -q '^const VERSION = 9$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const HEADER_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
+if ! grep -q '^const VERSION = 10$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const HEADER_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
    ! grep -q '^const DRAW_WORDS = 97$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const ENV_HEAD_WORDS = 13 ' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
    ! grep -q '^const BACKGROUND_WORDS = 13 ' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
-    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 9 with a 48-word header, 97-word draws, 13-word environments and a 13-word background, which sae checks pages' batches against; set AE3D_DIR to an ae3d checkout with it" >&2
+    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 10 with a 48-word header, 97-word draws, 13-word environments and a 13-word background, which sae checks pages' batches against; set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
 if [ ! -f "$AE3D_DIR/deps/aephysics/aether.toml" ]; then

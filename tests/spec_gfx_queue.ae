@@ -22,9 +22,11 @@ extern close(fd: int) -> int
 const MAGIC = 826426689
 const WORDS_MAX = 1048576
 
-// A batch of ae3d.batch's layout (version 8) with only the sections the
+// A batch of ae3d.batch's layout (version 10) with only the sections the
 // queue reads filled in, each entry from a spec of space-separated words:
-//   textures "id ...", meshes "id ...", sets "id:count:parts ...",
+//   textures "id ..." (or "id:512", a texture of pixels, version 10: its
+//   width and height, 1 by 2, before its eight bytes), meshes "id ...",
+//   sets "id:count:parts ...",
 //   envs "id ...", frees "t:id m:id i:id e:id ..."
 // Its view, lights, background and draws are empty (the queue does not
 // read them). Returns (data, bytes); free(data) after.
@@ -64,6 +66,15 @@ word_(spec: string, i: int, field: int) -> long {
     return v
 }
 
+// A texture's flags in its spec: 0, or what follows its colon.
+tflags_(spec: string, i: int) -> long {
+    parts = string.string_split(spec, " ")
+    one = string.copy(string.string_array_get(parts, i))
+    string.string_array_free(parts)
+    if string.string_index_of(one, ":") < 0 { return 0 }
+    return word_(spec, i, 1)
+}
+
 kind_(spec: string, i: int) -> string {
     parts = string.string_split(spec, " ")
     one = string.string_array_get(parts, i)
@@ -93,7 +104,7 @@ batch_(frame: int, textures: string, meshes: string, sets: string, envs: string,
     b.p = calloc(WORDS_MAX, 4)
     b.at = 0
     w_(b, MAGIC as long)
-    w_(b, 8)
+    w_(b, 10)
     w_(b, 0)                  // words, below
     w_(b, frame as long)
     zeros_(b, 44)
@@ -103,10 +114,20 @@ batch_(frame: int, textures: string, meshes: string, sets: string, envs: string,
     k = 0
     while k < n {
         w_(b, word_(textures, k, 0))
-        w_(b, 6)              // bytes
-        w_(b, 0)              // flags
-        w_(b, 1)              // the file, two words
-        w_(b, 2)
+        tf = tflags_(textures, k)
+        if (tf & 512) != 0 {
+            w_(b, 8)          // bytes: 1 by 2 pixels
+            w_(b, tf)
+            w_(b, 1)          // its width and height
+            w_(b, 2)
+            w_(b, 4294967295) // its two pixels
+            w_(b, 4278190080)
+        } else {
+            w_(b, 6)          // bytes
+            w_(b, 0)          // flags
+            w_(b, 1)          // the file, two words
+            w_(b, 2)
+        }
         k = k + 1
     }
     frees_(b, frees, "t")
@@ -216,6 +237,19 @@ main() {
             spec.assert_eq(redundant_(o, n2), 0, "environment 9 not sent again")
             n3, _n3 = batch_(2, "", "", "", "9", "")
             spec.assert_eq(redundant_(o, n3), 0, "texture 5 not sent again")
+            free(o)
+            free(n)
+            free(n2)
+            free(n3)
+        }
+        spec.it("a texture of pixels (version 10): walked past by its width and height") callback {
+            o, _on = batch_(1, "5:512", "1", "", "", "")
+            n, _nn = batch_(2, "5:512", "1", "", "", "")
+            spec.assert_eq(redundant_(o, n), 1, "texture 5's pixels and mesh 1 sent again")
+            n2, _n2 = batch_(2, "5:512", "", "", "", "")
+            spec.assert_eq(redundant_(o, n2), 0, "mesh 1, after the pixels, not sent again")
+            n3, _n3 = batch_(2, "", "1", "", "", "")
+            spec.assert_eq(redundant_(o, n3), 0, "texture 5's pixels not sent again")
             free(o)
             free(n)
             free(n2)

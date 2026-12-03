@@ -9,7 +9,7 @@ const { text, btn } = ui;
 text("gfx");
 
 // A cube of 8 corners and 12 triangles as mesh `id`, drawn `draws` times,
-// in ae3d.batch's layout (version 9, 32-bit words; with `lines` a line, its
+// in ae3d.batch's layout (version 10, 32-bit words; with `lines` a line, its
 // mesh's indices a pair, drawn by `material`): with `lit`, under an
 // ambient and a directional light, the mesh coloured when `coloured`, its
 // draws three.js's MeshStandardMaterial asking for the mesh's colours; with
@@ -31,18 +31,20 @@ text("gfx");
 // over, 256 added) and its point size and scale in the roughness's and
 // metalness's words; version 9: with `textureFlags` 256 the texture a cube
 // texture of six faces, each the `texture` bytes, and `own` each draw's own
-// environment (three.js's material.envMap; 0 none).
+// environment (three.js's material.envMap; 0 none); version 10: with
+// `textureFlags` 512 the texture its pixels, `pixels` its width and height
+// (the bytes `texture`), and `fog` 2 a FogExp2 of `density`.
 type Opts = { id?: number; magic?: number; lit?: boolean; coloured?: boolean; texture?: Uint8Array; map?: number; lines?: boolean; material?: number;
   instances?: number; parts?: number; drawn?: number; set?: number;
   envs?: number[]; side?: number; envFlags?: number; envFreed?: number[]; env?: number;
   envSource?: number; envKind?: number; back?: number; blur?: number; textureFlags?: number; normalMap?: number; tone?: number;
-  points?: boolean; attrs?: number; flags?: number; own?: number };
+  points?: boolean; attrs?: number; flags?: number; own?: number; pixels?: number[]; fog?: number; density?: number };
 function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): Uint8Array {
   const { id = 1, magic = 0x31424541, lit = false, coloured = lit, texture, map = 0 } = o;
   const v = 8, ix = 36, lights = lit ? 2 : 0;
-  const tflags = o.textureFlags ?? 1, gain = (tflags & 16) !== 0, cube = (tflags & 256) !== 0;
+  const tflags = o.textureFlags ?? 1, gain = (tflags & 16) !== 0, cube = (tflags & 256) !== 0, pixels = (tflags & 512) !== 0;
   const tbytes = texture ? (cube ? texture.length * 6 : texture.length) : 0;
-  const tw = texture ? 3 + (gain ? 11 : 0) + (cube ? 12 : 0) + ((tbytes + 3) >> 2) : 0;
+  const tw = texture ? 3 + (gain ? 11 : 0) + (cube ? 12 : 0) + (pixels ? 2 : 0) + ((tbytes + 3) >> 2) : 0;
   const lineMesh = o.lines ?? false, lv = 2, lix = 2;
   const pointMesh = o.points ?? false, pv = 3;
   const meshWords = pointMesh ? 4 + pv * 3 : lineMesh ? 4 + lv * 8 + lix : 4 + v * 8 + (coloured ? v * 3 : 0) + ix;
@@ -54,10 +56,11 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
   const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + envWords + draws * 97;
   const buf = new ArrayBuffer(words * 4);
   const u = new Uint32Array(buf), f = new Float32Array(buf);
-  u[0] = magic; u[1] = 9; u[2] = words; u[3] = frame;
+  u[0] = magic; u[1] = 10; u[2] = words; u[3] = frame;
   for (let i = 0; i < 4; i++) { f[4 + i * 5] = 1; f[20 + i * 5] = 1; }   // view and lens: identity
   f[39] = 1;
   u[40] = o.tone ?? 0; f[41] = 1; f[46] = 1; f[47] = 2;   // the tone mapping (none), exposure 1; no fog
+  if (o.fog) { u[42] = o.fog; f[43] = 0.9; f[44] = 0.8; f[45] = 0.7; if (o.fog === 2) { f[46] = o.density ?? 0.0025; f[47] = 0; } }
   let at = 48;
   u[at++] = lights;
   if (lit) {
@@ -73,6 +76,11 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
       at += 12;
       for (let k = 0; k < 6; k++) new Uint8Array(buf, at * 4 + k * texture.length, texture.length).set(texture);
       at += (tbytes + 3) >> 2;
+    }
+    if (pixels) {
+      // its width and height, then its bytes
+      const [pw, ph] = o.pixels ?? [1, 1];
+      u[at++] = pw; u[at++] = ph;
     }
     if (gain) {
       // its primary image and gain map (here the file's first and last four
@@ -287,6 +295,20 @@ refused("a map of a cube texture", () => gfx.submit(cubed, batch(2, false, 1, { 
 refused("a cube texture read without mipmaps", () => gfx.submit(cubed, batch(2, false, 1, { texture: gif, textureFlags: 259 })));
 print(`gfx version 9, after the refusals ${line(gfx.stats(cubed))}, ${envs(gfx.stats(cubed))}`);
 gfx.free(cubed);
+// Version 10: a texture of pixels (three.js's DataTexture, a CanvasTexture's
+// pixels: 2 by 1, RGBA as they are) as a draw's map, in a FogExp2; and their
+// refusals.
+const px2 = new Uint8Array([200, 120, 60, 255, 30, 80, 230, 255]);
+const fogged = gfx.scene(64, 64);
+gfx.submit(fogged, batch(1, true, 1, { texture: px2, textureFlags: 513, pixels: [2, 1], map: 5, fog: 2, density: 0.0025 }));
+print(`gfx pixels in a FogExp2 ${line(gfx.stats(fogged))}`);
+refused("fog 3", () => gfx.submit(fogged, batch(2, false, 1, { map: 5, fog: 3 })));
+refused("a FogExp2 of density -1", () => gfx.submit(fogged, batch(2, false, 1, { map: 5, fog: 2, density: -1 })));
+refused("pixels in too few bytes", () => gfx.submit(fogged, batch(2, false, 1, { texture: px2.subarray(0, 4), textureFlags: 513, pixels: [2, 1], map: 5 })));
+refused("pixels of no width", () => gfx.submit(fogged, batch(2, false, 1, { texture: px2, textureFlags: 513, pixels: [0, 1], map: 5 })));
+refused("pixels as an Ultra HDR image", () => gfx.submit(fogged, batch(2, false, 1, { texture: px2, textureFlags: 513 + 16, pixels: [2, 1], map: 5 })));
+print(`gfx version 10, after the refusals ${line(gfx.stats(fogged))}`);
+gfx.free(fogged);
 print(`gfx after the refusals ${line(gfx.stats(scene))}`);
 const textured = gfx.scene(64, 64);
 gfx.submit(textured, batch(1, true, 1, { texture: gif, map: 5 }));
