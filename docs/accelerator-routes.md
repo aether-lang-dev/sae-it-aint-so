@@ -27,6 +27,17 @@ There are two kinds of route:
   routes: the instancing page's `moveInstances`, the drawrange page's
   particle loop, and all of the marching-cubes page's routes.
 
+**Where routes come from.** Routes are written once for a package and
+shared by every app that uses it. sae-accelerators is the public
+collection, as DefinitelyTyped is for `@types`: three.js's routes are in
+`packs/github.com/mrdoob/three.js/`, and any three.js app can take them.
+A route keeps matching in every later release of the package in which its
+function is unchanged. An app's own hot functions get routes in the app's
+own repository, in the same format, and a package's owner can carry routes
+for its own code. An app lists the routes it takes (its **selection**) and
+pins a commit of the collection. So most of the gain for an app is
+expected to come from the libraries it uses, not from its own code.
+
 In both kinds, the native code runs only after sae checks that the call's
 values are exactly what the route expects (see "What a kernel may read and
 write" and "The rule: anything unexpected falls back"). sae-accelerators'
