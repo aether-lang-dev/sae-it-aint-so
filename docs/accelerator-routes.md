@@ -5,10 +5,32 @@
 **Status:** built, tested, and off. No build of sae has routes unless
 someone builds it with `SAE_ACCEL_ROUTES`. Nothing turns that on.
 
-**What routes are.** A route replaces a hot JavaScript function with a
-native Aether kernel. sae-accelerators finds the function by the hash of
-its source. It rewrites the function into a stub. The stub offers each call
-to the kernel and keeps the original JavaScript as the fallback.
+**What routes are.** An accelerator route runs part of a page's
+JavaScript as native code, compiled from Aether, when a call allows it.
+sae-accelerators (a separate repository) makes routes for functions in
+packages that pages use, such as three.js. The unit it matches is always
+one whole named function. It finds the function by the hash of the
+function's source, so a route applies only to that exact code. It applies
+the route at build time, when it bundles the page: it rewrites the
+function, and keeps the original JavaScript as the fallback.
+
+There are two kinds of route:
+
+- **A plain route** replaces the whole body of the function. The new body
+  offers the call to native code. If the call does not meet the route's
+  conditions, the original function runs instead. Plain routes suit small
+  functions that do only arithmetic, such as `Matrix4.multiplyMatrices`.
+- **A shell route** keeps the function as JavaScript and replaces only its
+  hot loops. Each loop becomes "run the native **kernel**; if it declines,
+  run the loop as written". The rest of the function (allocation, method
+  calls, `setAttribute` and so on) stays JavaScript. Most routes are shell
+  routes: the instancing page's `moveInstances`, the drawrange page's
+  particle loop, and all of the marching-cubes page's routes.
+
+In both kinds, the native code runs only after sae checks that the call's
+values are exactly what the route expects (see "What a kernel may read and
+write" and "The rule: anything unexpected falls back"). sae-accelerators'
+`docs/route-abi.md` gives the details.
 
 **Why this needs a decision.** The kernel is native code in sae's process.
 Page containment does not cover it. So routes change sae's security
