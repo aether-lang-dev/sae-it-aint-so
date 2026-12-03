@@ -7,7 +7,7 @@
 #
 # ae3d needs ae3d.batch at version 10 (three.js's FogExp2, and textures of
 # pixels sent as they are: a DataTexture's, a CanvasTexture's, aether-lang-dev/ae3d
-# #1229, feat/batch-fog, AE3D_DIR at it until it merges; version 9, cube textures, environments of one,
+# #1229, on ae3d main; version 9, cube textures, environments of one,
 # a draw's own environment, was aether-lang-dev/ae3d#1227;
 # version 8, points, bare meshes, normal and
 # additive blending, aether-lang-dev/ae3d#1226; version 7,
