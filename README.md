@@ -20,6 +20,25 @@ One native binary links three things:
 No Node, no bridge process, no IPC: a page's `ui.text("x")` is an
 in-process call into aether-ui's `ui/module.ae` builders.
 
+### Where sae fits
+
+sae does not compete with the web. A general-purpose browser serves
+pages from anywhere, built anyhow, for machines it knows nothing about.
+sae is for settings where the whole chain is known:
+
+- **A corporate setting.** The organisation controls its build pipelines.
+  It can serve modules unbundled from its own origin, because the costs of
+  not bundling are lower there. It can also know the CPUs and operating
+  systems it runs on, and keep compiled binaries for each in its own store
+  instead of building them on every machine.
+- **A packaged app** (app mode, below), such as a game. Its build knows
+  exactly where it runs, as a Tauri app's does. A team can pick TypeScript
+  for such an app for good reasons.
+
+Decisions about sae are made against these two settings, not against
+the open web. For example, accelerator routes are a build of sae per app
+selection, not a feature of every sae (docs/accelerator-routes.md).
+
 ## A page
 
 Pages are written in modern TypeScript: what `tsc --erasableSyntaxOnly`

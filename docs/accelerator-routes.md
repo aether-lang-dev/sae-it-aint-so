@@ -49,11 +49,24 @@ boundary.
 
 **The question:** Do we let routes run in sae, and in which builds?
 
+**Who routes are for.** sae does not compete with the web (README,
+"Where sae fits"). It is for two settings where the whole chain is known:
+
+- **A corporate pipeline.** The organisation builds its apps, chooses its
+  routes, and can keep compiled kernels for each of its CPUs and operating
+  systems in its own store (sae-accelerators' `docs/binary-key.md`). It may
+  serve modules unbundled from its own origin.
+- **A packaged app** (app mode), such as a game. One build knows its
+  target, its selection of routes, and its bundle.
+
+In both settings, the team that builds the app also builds the sae that
+runs it. Nobody runs routes that someone else chose.
+
 | Option | What it means | Risk | Gain |
 |---|---|---|---|
 | A. Keep them off | No change. The code stays in the tree, compiled out. | None. | None. |
-| B. A separate `sae-accel` build per app selection | An app that wants routes ships `sae-accel`, built with its chosen routes. The default `sae` stays as it is. | Native code that sae reviewed, in that app's builds only. | The instancing page: JavaScript per frame from 259-303 ms to 3.3-7.6 ms (cachyos). |
-| C. Routes in every build | The default `sae` carries a route table. | Native code in every user's sae. Every page gets two extra globals. | The same, for every page that matches a route. |
+| B. A separate `sae-accel` build per app selection | An app that wants routes ships `sae-accel`, built with its chosen routes. A corporate pipeline builds one per selection, from compiled units in its store; a packaged app builds its own. The default `sae` stays as it is. | Native code that the team reviewed and chose, in that team's builds only. | The instancing page: JavaScript per frame from 259-303 ms to 3.3-7.6 ms (cachyos). The terrain page: first picture at 1.1 s instead of 4.6 s, and at all on a slower machine. |
+| C. Routes in every build | The default `sae` carries a route table. | Native code in every user's sae, chosen by sae's maintainers for pages they never saw. Every page gets two extra globals. | Only for a general-purpose browser, which sae is not. |
 
 **Recommendation: B, after two conditions.**
 
@@ -61,18 +74,31 @@ boundary.
    `accel build` can run against the route table of another. Most such calls
    fail their checks and fall back. But a kernel whose spec is only typed
    arrays and numbers can accept the call and compute the wrong kernel's
-   result. That is a silent wrong answer, not a crash. The fix is small: the
-   marker writes the table's key into the bundle, and the first call
-   compares it. (Details: "How a route gets in".)
+   result. That is a silent wrong answer, not a crash. A corporate pipeline
+   makes this more likely, not less: caches, stores and unbundled modules
+   are where code marked by one build meets a table from another. The fix
+   is small: the marker writes the table's key into the bundle (or into
+   each marked module), and the first call compares it. (Details: "How a
+   route gets in".)
 2. **Fuzz the dispatcher under ASan and UBSan.** The adversarial tests are
    207 hand-written cases. They found one real hole, which is fixed. A
    fuzzer finds the cases that people do not think of.
 
-We do not recommend C yet. Revisit it when B has run in real apps.
+We do not recommend C. It serves only a general-purpose browser.
 
 **A secondary decision:** whether the key check must come before B, or
 can follow it. We recommend before: a wrong answer with no error is the
 worst failure for a page.
+
+**Work that B needs for the corporate setting** (engineering, not
+decisions; follow-ups 7 and 8):
+
+- `accel build` marks a bundle today. A pipeline that serves modules
+  unbundled needs it to write marked modules instead, one per source
+  module.
+- A build of sae per selection compiles its kernels today. With a store of
+  compiled units, it links the cached units for its target instead (the
+  alternative under "The route table").
 
 ## The switches
 
@@ -295,12 +321,18 @@ The kernels are compiled with `-ffp-contract=off`. sae itself builds with
 `-Os`. A route must round where JavaScript rounds. With contraction on,
 arm64's fused multiply-add changed thousands of results in their last bits.
 
-So one build of sae carries one selection's routes. The alternative is a
-table of prebuilt units linked side by side, one object per route, from a
-store. That needs units that keep only their own symbols global, and a
-store to fetch them from. One table per build needs neither. It matches
-what a selection already is: the routes that a team chose, built once. It
-also keeps the security review to one artefact per build.
+So one build of sae carries one selection's routes. It matches what a
+selection already is: the routes that a team chose, built once. It also
+keeps the security review to one artefact per build.
+
+The alternative is a table of prebuilt units linked side by side, one
+object per route, from a store. That needs units that keep only their own
+symbols global, and a store. A corporate pipeline is likely to have the
+store: sae-accelerators' `docs/binary-key.md` gives each compiled unit a
+reproducible key, so an organisation can keep units for each of its CPUs
+and operating systems. The two fit together: a build of sae per selection
+can link cached units instead of compiling them (follow-up 8). The build
+is still per selection, so the review is still one artefact per build.
 
 ## What we tested
 
@@ -430,3 +462,10 @@ Aether:
    equal to the module's own last part) leaves the module's functions
    undefined. `tools/accel-table.sh` drops the alias as a workaround. This
    needs a fix in Aether.
+7. **Marked modules, not only a bundle:** `accel build` writes marked
+   modules, one per source module, for a pipeline that serves modules
+   unbundled (sae-accelerators TODO.md). The key check (decision
+   condition 1) then goes into each module.
+8. **Linking cached units:** a build of sae per selection links compiled
+   units from a store (sae-accelerators' `docs/binary-key.md`) instead of
+   compiling the kernels.
