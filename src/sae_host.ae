@@ -9722,6 +9722,9 @@ ae_wire_canvas_(p: *Page, sc: *AeScene) {
             dr = sc.dragged as *AeRec
             if dr.h_drag != 0 { ae_fire_drag_(p, scene, dr.h_drag, x, y, x - sc.last_cx, y - sc.last_cy) }
         }
+        if ae_live_(lb_, ctx, seq) == 0 { return }
+        mv = aevg.hit_at(m, sc, aevg.EV_MOVE, x, y)
+        if mv != null { ae_fire_xy_(p, scene, mv.h_move, x, y, "a vg move handler") }
         sc.last_cx = x
         sc.last_cy = y
         if ae_live_(lb_, ctx, seq) == 0 { return }
@@ -10167,6 +10170,19 @@ sae_ae_on_drag_end(p: *Page, this_val: int, argv: int) -> int {
     r = ae_event_rec_(p, argv, argc, "on_drag_end")
     if r == null { return sae_throw_type_error(ctx, "vg.on_drag_end(fn) must be called inside a shape's block, with a function") }
     r.h_drag_end = hold_arg_(ctx, argv, 0)
+    return 0
+}
+
+// on_move(fn(x, y)): the pointer moving over this shape, a button down or
+// not, in viewBox units (a page's mousemove: three.js's examples pick with
+// it).
+sae_ae_on_move(p: *Page, this_val: int, argv: int) -> int {
+    seal except ae_event_rec_, hold_arg_, quickjs, sae_throw_type_error
+    ctx = p.ctx
+    argc = quickjs.arg_count(ctx, argv)
+    r = ae_event_rec_(p, argv, argc, "on_move")
+    if r == null { return sae_throw_type_error(ctx, "vg.on_move(fn) must be called inside a shape's block, with a function") }
+    r.h_move = hold_arg_(ctx, argv, 0)
     return 0
 }
 
@@ -15674,6 +15690,10 @@ gate_spec_(g: *Gate) {
         api("on_scroll", sae_ae_on_scroll, 1) {
             arg("fn", T_FN)
             doc("In a block: fn(dx, dy) on a scroll over the shape (dy < 0 is away from the user).")
+        }
+        api("on_move", sae_ae_on_move, 1) {
+            arg("fn", T_FN)
+            doc("In a block: fn(x, y) as the pointer moves over the shape, a button down or not (viewBox units).")
         }
         api("on_right_click", sae_ae_on_right_click, 1) {
             arg("fn", T_FN)

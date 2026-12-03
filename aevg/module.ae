@@ -33,7 +33,7 @@ exports (
     AeModel, AeScene, AeRec,
     model_new, model_free,
     scene_add, scene_of_node, rec_of, rec_add, hit_at,
-    EV_CLICK, EV_DBL, EV_RIGHT, EV_HOVER, EV_DRAG, EV_SCROLL,
+    EV_CLICK, EV_DBL, EV_RIGHT, EV_HOVER, EV_DRAG, EV_SCROLL, EV_MOVE,
     rec_set_transform, rec_set_opacity, rec_set_fill, rec_set_stroke,
     rec_inherit, rec_set_visible,
     scene_mark_dirty, repaint_dirty, repaint_scene, hold_repaints, release_repaints,
@@ -65,6 +65,7 @@ const EV_RIGHT = 3
 const EV_HOVER = 4
 const EV_DRAG = 5
 const EV_SCROLL = 6
+const EV_MOVE = 7
 
 struct AeScene {
     scene: ptr       // aether-ui's VgScene
@@ -114,6 +115,7 @@ struct AeRec {
     h_drag: int
     h_drag_end: int
     h_scroll: int
+    h_move: int      // on_move(fn(x, y)): the pointer moving over it, a button down or not
     children: ptr    // std.list of *AeRec
 }
 
@@ -172,6 +174,7 @@ hit_at(m: *AeModel, sc: *AeScene, ev: int, x: float, y: float) -> *AeRec {
             if ev == EV_HOVER { h = r.h_hover }
             if ev == EV_DRAG { h = r.h_drag + r.h_drag_end }
             if ev == EV_SCROLL { h = r.h_scroll }
+            if ev == EV_MOVE { h = r.h_move }
             if h != 0 {
                 if element.element_is_visible(r.el) == 1 && element.element_hit_test(r.el, x, y) == 1 { return r }
             }
@@ -254,6 +257,7 @@ rec_add(m: *AeModel, node: @keep ptr, el: @keep ptr, kind: int, parent: *AeRec, 
     r.h_drag = 0
     r.h_drag_end = 0
     r.h_scroll = 0
+    r.h_move = 0
     r.children = list.new()
     list.add(m.recs, r as ptr)
     if parent != null {

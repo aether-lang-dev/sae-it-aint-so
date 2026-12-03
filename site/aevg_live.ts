@@ -23,6 +23,7 @@ sceneH = scene("0 0 100 100", 300, 300) {
     cursor("pointer");
     on_hover((inside: boolean) => print(`hover ${inside ? "in" : "out"}`));
     on_double_click((px: number, py: number) => print(`double at ${Math.round(px)},${Math.round(py)}`));
+    vg.on_move((px: number, py: number) => print(`move at ${Math.round(px)},${Math.round(py)}`));
   }
   circle(60, 15, 6) {                        // a shape shown while a state holds
     fill("#008800");

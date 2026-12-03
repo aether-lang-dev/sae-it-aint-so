@@ -1,7 +1,7 @@
 // spec_aevg.ae -- the AeVG surface for pages (docs/roadmap.md section 4):
 // the grammar on site/aevg.ts (polygon, polyline, ellipse, gradients, the
 // group cascade, set_transform) and the live surface on site/aevg_live.ts
-// (bindings, a data join, tweens, hover/drag/scroll/double click, the
+// (bindings, a data join, tweens, hover/move/drag/scroll/double click, the
 // viewBox as state). Every assertion is a rendered pixel or the console.
 //
 //   tests/run_spec.sh spec_aevg
@@ -86,6 +86,7 @@ main() {
         spec.it("hover, scroll and double click reach the page") callback {
             b.vg_move(px(15.0), py(15.0))
             spec.assert_true(b.wait_for_console("hover in"), "entering the square")
+            spec.assert_true(b.wait_for_console("move at 15,15"), "the pointer moving over the square, in viewBox units (on_move)")
             b.vg_move(px(15.0), py(35.0))
             spec.assert_true(b.wait_for_console("hover out"), "leaving it")
             b.vg_move(px(60.0), py(45.0))

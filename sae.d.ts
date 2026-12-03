@@ -699,6 +699,8 @@ declare const vg: {
   on_drag_end(fn: (...args: any[]) => void): void;
   /** In a block: fn(dx, dy) on a scroll over the shape (dy < 0 is away from the user). */
   on_scroll(fn: (...args: any[]) => void): void;
+  /** In a block: fn(x, y) as the pointer moves over the shape, a button down or not (viewBox units). */
+  on_move(fn: (...args: any[]) => void): void;
   /** In a block: fn(x, y) on a right click (kept; no canvas reports one yet). */
   on_right_click(fn: (...args: any[]) => void): void;
   /** Changes a shape's fill and repaints. */
