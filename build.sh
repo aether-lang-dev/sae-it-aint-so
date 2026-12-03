@@ -59,14 +59,23 @@ if [ -n "$AE_TREE" ] && [ -d "$AE_TREE/contrib/quickjs" ]; then
 fi
 # A build with accelerator routes (docs/accelerator-routes.md), only when
 # SAE_ACCEL_ROUTES names an `accel build` output (sae-accelerators): off by
-# default, and then nothing below is done. It needs an Aether tree whose
-# contrib.quickjs has raw host functions (aether_quickjs.h, aether#3970).
+# default, and then nothing below is done. It needs contrib.quickjs's raw
+# host functions (aether_quickjs.h): Aether 0.964.0 or later, or a dev tree
+# (SAE_AETHER_HOME) that has them.
 unset SAE_ACCEL_UNIT
 if [ -n "${SAE_ACCEL_ROUTES:-}" ]; then
-    [ -n "${SAE_AETHER_HOME:-}" ] && [ -f "$SAE_AETHER_HOME/contrib/quickjs/aether_quickjs.h" ] || {
-        echo "build.sh: SAE_ACCEL_ROUTES needs SAE_AETHER_HOME, an Aether tree whose contrib/quickjs has aether_quickjs.h (aether#3970)" >&2
-        exit 1
-    }
+    if [ -n "${SAE_AETHER_HOME:-}" ]; then
+        [ -f "$SAE_AETHER_HOME/contrib/quickjs/aether_quickjs.h" ] || {
+            echo "build.sh: SAE_ACCEL_ROUTES needs an Aether whose contrib/quickjs has aether_quickjs.h; $SAE_AETHER_HOME has none" >&2
+            exit 1
+        }
+    else
+        _accel_have=$(ae version 2>/dev/null | sed -n '1s/^ae \([0-9.]*\).*/\1/p')
+        sae_version_ge_ "${_accel_have:-0}" 0.964.0 || {
+            echo "build.sh: SAE_ACCEL_ROUTES needs Aether 0.964.0 or later (contrib.quickjs's raw host functions); the ae on PATH is ${_accel_have:-unknown}" >&2
+            exit 1
+        }
+    fi
     sh "$ROOT/tools/accel-table.sh" "$SAE_ACCEL_ROUTES" || exit 1
     SAE_ACCEL_UNIT="$ROOT/target/accel/unit/route_table.o"
     export SAE_ACCEL_UNIT

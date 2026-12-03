@@ -23,5 +23,5 @@ functions() -> string {
 
 // Calls a declared function: its answer, or why it has none.
 call(unit: string, fn: string, arg: string) -> (string, string) {
-    return "", "this sae has no native module ${module} (build the app's own: tools/saehost.sh <app>)"
+    return "", "this sae has no native module ${unit} (build the app's own: tools/saehost.sh <app>)"
 }
