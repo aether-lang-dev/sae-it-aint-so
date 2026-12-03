@@ -7,7 +7,7 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 9, ae3d PR `feat/batch-cube`: three.js's cube
+`ae3d.batch` layout (version 9, on ae3d main since aether-lang-dev/ae3d#1227: three.js's cube
 textures (CubeTextureLoader's six images) as a PMREM made as fromCubemap
 makes it or a plain cube, and a draw's own environment, a material's
 envMap, its draws grown to 97 words; version 8, on ae3d main since aether-lang-dev/ae3d#1226: three.js's
