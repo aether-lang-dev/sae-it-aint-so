@@ -65,7 +65,7 @@ ae_bin_() -> string {
     return "ae"
 }
 
-aeb(cap) {
+aeb(cap, os) {
     bldr.build() {
         c.program() {
             cflag("-Os")
