@@ -71,12 +71,12 @@ extern sae_stderr() -> ptr
 extern putchar(c: int) -> int
 extern fputs(s: string, stream: ptr) -> int
 extern fflush(stream: ptr) -> int
-extern aether_ui_vstack_create(spacing: int) -> int
+extern aether_ui_vstack_create(spacing: int) -> Widget
 extern aether_ui_surface_flush_deferred_impl()
 extern aether_ui_widget_count_impl() -> int
 extern aether_ui_test_server_banner_handle() -> int
 extern aether_ui_current_sheet_set_impl(sheet: ptr)
-extern aether_ui_widget_parent_impl(handle: int) -> int
+extern aether_ui_widget_parent_impl(handle: Widget) -> Widget
 
 const STACK_MAX = 64
 // A vg handle is VG_BASE + its index in the page's vg_nodes: apart from every
@@ -106,9 +106,9 @@ const NAV_RELOAD = 4
 
 // The browser: chrome widgets, history, and the page currently shown.
 struct Browser {
-    addr: int        // address field
-    status: int      // status line
-    content: int     // the content area pages build into
+    addr: Widget     // address field
+    status: Widget   // status line
+    content: Widget  // the content area pages build into
     history: ptr     // std.strarr of URL copies; entries past hist_len are stale
     hist_len: int
     hist_index: int
@@ -125,9 +125,9 @@ struct Browser {
     entry_depth: int   // entries running now, all pages (entry_begin_); a kernel tick waits for 0
     page_time_ms: int  // a page's time limit for one entry (SAE_PAGE_TIME_MS), read once at start: no entry reads the environment
     last_ok: int     // did the last load fetch and run cleanly
-    root: int        // the window's own stack (chrome and content): its size is the window's
+    root: Widget     // the window's own stack (chrome and content): its size is the window's
     menu_h: int      // the context menu (one aether-ui menu, built again each time it opens), or 0
-    body: int        // the scroller pages build into: a right click there is the page's
+    body: Widget     // the scroller pages build into: a right click there is the page's
     source: string   // the current page's source as fetched ("View page source")
     win_w: int       // the window's content size, as on_layout last gave it (0 before)
     win_h: int
@@ -273,7 +273,7 @@ struct Page {
     first_handle: int
     stacks: ptr      // std.list: the vstack/hstack/grid handles this page made
     grids: ptr       // std.list: the grid handles this page made
-    root: int        // the page's own stack in the content area: its widgets
+    root: Widget     // the page's own stack in the content area: its widgets
                      //   go in it, its styles stop at it, it goes with the page
     sheet: ptr       // the page's AeCS sheet (ui.styles), or null
     sheet_strs: ptr  // std.list: selector and family strings the sheet borrows
@@ -348,7 +348,7 @@ struct Page {
 // (a row of tabs, a panel) keeps every callback it ever made, and whatever
 // each one closes over, for as long as the page lives.
 struct HeldRef {
-    widget: int
+    widget: Widget
     ref: int
     kind: int        // HK_PLAIN, or HK_CHANGE: a textfield's change handler, set by onchange()
 }
@@ -623,7 +623,7 @@ hold_arg_(ctx: ptr, argv: int, i: int) -> int {
 
 // Note that held function `ref` is widget `h`'s callback, to be let go of
 // when h is destroyed (drop_held_).
-track_(p: *Page, h: int, ref: int) {
+track_(p: *Page, h: Widget, ref: int) {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     if ref == 0 || h == 0 { return }
     e = heap.new(HeldRef)
@@ -634,10 +634,10 @@ track_(p: *Page, h: int, ref: int) {
 }
 
 // Is widget `w` the widget `root`, or inside it?
-under_(w: int, root: int) -> int {
+under_(w: Widget, root: Widget) -> int {
     cur = w
     steps = 0
-    while cur > 0 && steps < 1024 {
+    while cur != 0 && steps < 1024 {
         if cur == root { return 1 }
         cur = aether_ui_widget_parent_impl(cur)
         steps = steps + 1
@@ -659,7 +659,7 @@ drop_held_(ctx: ptr, p: *Page, root: int, self_too: int) {
     while i < n {
         v, _ = list.get(p.held, i)
         e = v as *HeldRef
-        if under_(e.widget, root) == 1 && (self_too == 1 || e.widget != root) {
+        if under_(e.widget, root as Widget) == 1 && (self_too == 1 || e.widget != root) {
             if e.ref != 0 { quickjs.release(ctx, e.ref) }
             heap.free(e)
         } else {
@@ -675,7 +675,7 @@ drop_held_(ctx: ptr, p: *Page, root: int, self_too: int) {
     while i < n {
         v, _ = list.get(p.menus, i)
         pm = v as *PageMenu
-        if pm.target > 0 && pm.target < VG_BASE && under_(pm.target, root) == 1 && (self_too == 1 || pm.target != root) {
+        if pm.target > 0 && pm.target < VG_BASE && under_(pm.target as Widget, root as Widget) == 1 && (self_too == 1 || pm.target != root) {
             quickjs.release(ctx, pm.items)
             heap.free(pm)
         } else {
@@ -698,7 +698,7 @@ forget_under_(l: ptr, root: int, self_too: int) -> ptr {
     while i < n {
         v, _ = list.get(l, i)
         w = mem.ptr_to_long(v) as int
-        if under_(w, root) == 1 && (self_too == 1 || w != root) { } else { list.add(kept, v) }
+        if under_(w as Widget, root as Widget) == 1 && (self_too == 1 || w != root) { } else { list.add(kept, v) }
         i = i + 1
     }
     list.free(l)
@@ -803,8 +803,8 @@ sae_ui_vstack(p: *Page, this_val: int, argv: int) -> int {
     long t = now_ns_()
     h = ui.vstack(mem.long_to_ptr(top_(p)), lead_int_(ctx, argv, argc, 0, SPACING))
     ui_done_(p, t)
-    list.add(p.stacks, mem.long_to_ptr(h))
-    return container_(p, argv, argc, h)
+    list.add(p.stacks, mem.long_to_ptr(h as int))
+    return container_(p, argv, argc, h as int)
 }
 
 sae_ui_hstack(p: *Page, this_val: int, argv: int) -> int {
@@ -814,8 +814,8 @@ sae_ui_hstack(p: *Page, this_val: int, argv: int) -> int {
     long t = now_ns_()
     h = ui.hstack(mem.long_to_ptr(top_(p)), lead_int_(ctx, argv, argc, 0, SPACING))
     ui_done_(p, t)
-    list.add(p.stacks, mem.long_to_ptr(h))
-    return container_(p, argv, argc, h)
+    list.add(p.stacks, mem.long_to_ptr(h as int))
+    return container_(p, argv, argc, h as int)
 }
 
 // wrap(block): a flow container (aether-ui's wrap: GtkFlowBox, AppKit's
@@ -829,8 +829,8 @@ sae_ui_wrap(p: *Page, this_val: int, argv: int) -> int {
     long t = now_ns_()
     h = ui.wrap(mem.long_to_ptr(top_(p)))
     ui_done_(p, t)
-    list.add(p.stacks, mem.long_to_ptr(h))
-    return container_(p, argv, argc, h)
+    list.add(p.stacks, mem.long_to_ptr(h as int))
+    return container_(p, argv, argc, h as int)
 }
 
 // grid(cols, block) or grid(cols, spacing, block): the block's widgets fill
@@ -845,9 +845,9 @@ sae_ui_grid(p: *Page, this_val: int, argv: int) -> int {
     long t = now_ns_()
     h = ui.grid(mem.long_to_ptr(top_(p)), cols, sp, sp)
     ui_done_(p, t)
-    list.add(p.stacks, mem.long_to_ptr(h))
-    list.add(p.grids, mem.long_to_ptr(h))
-    return container_(p, argv, argc, h)
+    list.add(p.stacks, mem.long_to_ptr(h as int))
+    list.add(p.grids, mem.long_to_ptr(h as int))
+    return container_(p, argv, argc, h as int)
 }
 
 // equal_cells(): in a grid's block, every column one width and every row one
@@ -873,7 +873,7 @@ sae_ui_text(p: *Page, this_val: int, argv: int) -> int {
     h = ui.text(mem.long_to_ptr(top_(p)), label)
     ui_done_(p, t)
     // text(label, () => { ondrag(...) }): a block is the label's own.
-    return container_(p, argv, argc, h)
+    return container_(p, argv, argc, h as int)
 }
 
 sae_ui_divider(p: *Page, this_val: int, argv: int) -> int {
@@ -883,7 +883,7 @@ sae_ui_divider(p: *Page, this_val: int, argv: int) -> int {
     long t = now_ns_()
     h = ui.divider(mem.long_to_ptr(top_(p)))
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 sae_ui_btn(p: *Page, this_val: int, argv: int) -> int {
@@ -900,7 +900,7 @@ sae_ui_btn(p: *Page, this_val: int, argv: int) -> int {
     h = ui.btn(mem.long_to_ptr(top_(p)), label, on_press)
     track_(p, h, ref)
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // --- the page API: the menu bar (an installed app) ---
@@ -1064,7 +1064,7 @@ sae_ui_button(p: *Page, this_val: int, argv: int) -> int {
     long t = now_ns_()
     h = ui.button(mem.long_to_ptr(top_(p)), label)
     ui_done_(p, t)
-    return container_(p, argv, argc, h)
+    return container_(p, argv, argc, h as int)
 }
 
 sae_ui_scroll(p: *Page, this_val: int, argv: int) -> int {
@@ -1073,16 +1073,16 @@ sae_ui_scroll(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     long t = now_ns_()
     sv = ui.scrollview(mem.long_to_ptr(top_(p)))
-    h = ui.vstack(mem.long_to_ptr(sv), 0)
+    h = ui.vstack(mem.long_to_ptr(sv as int), 0)
     ui_done_(p, t)
     // scroll(block): the block's widgets go in the scrolled stack
     if argc >= 1 && is_fn_arg_(ctx, argv, 0) != 0 {
-        if push_(p, h) == 0 { return sae_throw_type_error(ctx, "containers nested too deeply") }
+        if push_(p, h as int) == 0 { return sae_throw_type_error(ctx, "containers nested too deeply") }
         r = call_arg_(p, argv, 0)
         pop_(p)
         if r < 0 { return rethrow_(ctx) }
     }
-    return quickjs.new_int(ctx, sv)
+    return quickjs.new_int(ctx, sv as int)
 }
 
 sae_ui_spacer(p: *Page, this_val: int, argv: int) -> int {
@@ -1090,7 +1090,7 @@ sae_ui_spacer(p: *Page, this_val: int, argv: int) -> int {
     ctx = p.ctx
     argc = quickjs.arg_count(ctx, argv)
     h = ui.spacer(mem.long_to_ptr(top_(p)))
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // textfield(placeholder, body?): a one-line field; the block runs with the
@@ -1105,7 +1105,7 @@ sae_ui_textfield(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     placeholder = own_(arg_str_(ctx, argv, argc, 0))
     e = heap.new(HeldRef)
-    e.widget = 0
+    e.widget = 0 as Widget
     e.ref = 0
     e.kind = HK_CHANGE
     on_change = |s: string| {
@@ -1121,12 +1121,12 @@ sae_ui_textfield(p: *Page, this_val: int, argv: int) -> int {
     list.add(p.held, e as ptr)
     ui_done_(p, t)
     if argc >= 2 && is_fn_arg_(ctx, argv, 1) != 0 {
-        if push_(p, h) == 0 { return sae_throw_type_error(ctx, "containers nested too deeply") }
+        if push_(p, h as int) == 0 { return sae_throw_type_error(ctx, "containers nested too deeply") }
         r = call_arg_(p, argv, 1)
         pop_(p)
         if r < 0 { return rethrow_(ctx) }
     }
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // onchange(fn): in a textfield's block, fn(text) on every edit.
@@ -1176,7 +1176,7 @@ sae_ui_securefield(p: *Page, this_val: int, argv: int) -> int {
     h = ui.securefield(mem.long_to_ptr(top_(p)), placeholder, on_change)
     track_(p, h, ref)
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // ===== keys, Return, focus, wrapping and size (the cloud wishlist, 2026-10-10) =====
@@ -1217,7 +1217,7 @@ keys_deliver_(b: *Browser, k: string, m: int) {
         pv, _e = list.get(b.pages, i)
         p = pv as *Page
         if p.key_ref != 0 {
-            if fw == 0 || owned_(p, fw) == 1 {
+            if fw == 0 || owned_(p, fw as int) == 1 {
                 ctx = p.ctx
                 args = quickjs.new_array(ctx)
                 ks = quickjs.new_string(ctx, k)
@@ -1257,17 +1257,17 @@ keys_deliver_(b: *Browser, k: string, m: int) {
 
 // The widget an a11y call speaks for, or 0 when h is no widget or vg shape
 // of this page's.
-a11y_widget_(p: *Page, h: int) -> int {
+a11y_widget_(p: *Page, h: int) -> Widget {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     if h > VG_BASE {
         n = vg_node_of_(p, h)
-        if n == null { return 0 }
+        if n == null { return 0 as Widget }
         cid = vg.scene_canvas(vg.node_scene(n))
-        if cid == 0 { return 0 }
+        if cid == 0 { return 0 as Widget }
         return ui.canvas_widget(cid)
     }
-    if h < 1 || owned_(p, h) == 0 { return 0 }
-    return h
+    if h < 1 || owned_(p, h) == 0 { return 0 as Widget }
+    return h as Widget
 }
 
 // aether-ui's role vocabulary (its docs/design/accessibility.md), each
@@ -1446,8 +1446,8 @@ sae_ui_on_submit(p: *Page, this_val: int, argv: int) -> int {
 submit_to_(p: *Page, h: int, ref: int) {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     ctx = p.ctx
-    track_(p, h, ref)
-    _h = ui.on_submit(h) callback |t: string| {
+    track_(p, h as Widget, ref)
+    _h = ui.on_submit(h as Widget) callback |t: string| {
         r = call1_str_(p, ref, t)
         if r < 0 { report_exception_(p, "a submit handler") }
         settle_(p)
@@ -1485,8 +1485,8 @@ call_iff_(p: *Page, ref: int, a: int, x: float, y: float, what: string) {
 
 drag_to_(p: *Page, h: int, ref: int) {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
-    track_(p, h, ref)
-    _h = ui.on_drag(h) callback |phase: int, x: float, y: float| {
+    track_(p, h as Widget, ref)
+    _h = ui.on_drag(h as Widget) callback |phase: int, x: float, y: float| {
         call_iff_(p, ref, phase, x, y, "a drag handler")
         settle_(p)
     }
@@ -1521,13 +1521,13 @@ sae_ui_reorderable(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = arg_int_(ctx, argv, argc, 0, 0)
     if own_stack_(p, h) == 0 { return sae_throw_type_error(ctx, "ui.reorderable(h, fn): h is not a vstack or hstack this page made") }
-    kind = own_(aether_ui_widget_kind_impl(h))
+    kind = own_(aether_ui_widget_kind_impl(h as Widget))
     if kind != "vstack" && kind != "hstack" { return sae_throw_type_error(ctx, "ui.reorderable(h, fn): h is not a vstack or hstack this page made") }
     if argc < 2 || is_fn_arg_(ctx, argv, 1) == 0 { return sae_throw_type_error(ctx, "ui.reorderable(h, fn): fn must be a function (from, to) => void") }
     ref = hold_arg_(ctx, argv, 1)
-    track_(p, h, ref)
+    track_(p, h as Widget, ref)
     rb = p.browser as *Browser
-    ui.reorderable(h) callback |from: int, to: int| {
+    ui.reorderable(h as Widget) callback |from: int, to: int| {
         was = rb.gesture
         rb.gesture = 1
         call_ii_(p, ref, from, to, "a reorder handler")
@@ -1563,7 +1563,7 @@ call_i_(p: *Page, ref: int, n: int, what: string) {
     quickjs.release(ctx, args)
 }
 
-focus_to_(p: *Page, h: int, ref: int) {
+focus_to_(p: *Page, h: Widget, ref: int) {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     track_(p, h, ref)
     _h = ui.on_focus_change(h) callback |inside: int| {
@@ -1596,7 +1596,7 @@ sae_ui_onfocuschange(p: *Page, this_val: int, argv: int) -> int {
     target = modifier_target_(p, "onfocuschange")
     if target == 0 { return sae_throw_type_error(ctx, "onfocuschange() must be called inside a widget's block") }
     if argc < 1 || is_fn_arg_(ctx, argv, 0) == 0 { return sae_throw_type_error(ctx, "onfocuschange(fn): fn must be a function") }
-    focus_to_(p, target, hold_arg_(ctx, argv, 0))
+    focus_to_(p, target as Widget, hold_arg_(ctx, argv, 0))
     return 0
 }
 
@@ -1618,7 +1618,7 @@ sae_ui_pointer_cursor(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = arg_int_(ctx, argv, argc, 0, 0)
     if owned_(p, h) == 0 { return sae_throw_type_error(ctx, "ui.pointer_cursor(h, name): h is not a widget this page made") }
-    _h = ui.pointer_cursor(h, arg_str_(ctx, argv, argc, 1))
+    _h = ui.pointer_cursor(h as Widget, arg_str_(ctx, argv, argc, 1))
     return quickjs.new_int(ctx, h)
 }
 
@@ -1629,7 +1629,7 @@ sae_ui_pointer_shape(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     target = modifier_target_(p, "pointer_shape")
     if target == 0 { return sae_throw_type_error(ctx, "pointer_shape() must be called inside a widget's block") }
-    _h = ui.pointer_cursor(target, arg_str_(ctx, argv, argc, 0))
+    _h = ui.pointer_cursor(target as Widget, arg_str_(ctx, argv, argc, 0))
     return 0
 }
 
@@ -1684,7 +1684,7 @@ sae_ui_text_wrapped(p: *Page, this_val: int, argv: int) -> int {
     long t = now_ns_()
     h = ui.text_wrapped(mem.long_to_ptr(top_(p)), label, px)
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // ui.width(h) / ui.height(h): a widget's laid-out size, in pixels.
@@ -1701,9 +1701,9 @@ sae_ui_on_layout(p: *Page, this_val: int, argv: int) -> int {
     if owned_(p, h) == 0 || own_stack_(p, h) == 0 || in_list_(p.grids, h) == 1 { return sae_throw_type_error(ctx, "ui.on_layout(h, fn): h is not a stack (vstack or hstack) this page made") }
     if argc < 2 || is_fn_arg_(ctx, argv, 1) == 0 { return sae_throw_type_error(ctx, "ui.on_layout(h, fn): fn must be a function") }
     ref = hold_arg_(ctx, argv, 1)
-    track_(p, h, ref)
+    track_(p, h as Widget, ref)
     seq = p.seq
-    ui.on_layout(h) callback |w: int, hh: int| {
+    ui.on_layout(h as Widget) callback |w: int, hh: int| {
         if ae_live_(lb_, ctx, seq) == 0 { return }
         if call_nums_(p, ref, w * 1.0, hh * 1.0, 2) < 0 { report_exception_(p, "a layout handler") }
         settle_(p)
@@ -1799,7 +1799,7 @@ sae_ui_width(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = arg_int_(ctx, argv, argc, 0, 0)
     if owned_(p, h) == 0 { return sae_throw_type_error(ctx, "ui.width(h): h is not a widget this page made") }
-    return quickjs.new_int(ctx, ui.get_width(h))
+    return quickjs.new_int(ctx, ui.get_width(h as Widget))
 }
 // ui.set_width(h, px): the widget held at px wide; ui.fill_width(h): it
 // takes its row's spare width, growing with the window (aether-ui's
@@ -1833,7 +1833,7 @@ sae_ui_height(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = arg_int_(ctx, argv, argc, 0, 0)
     if owned_(p, h) == 0 { return sae_throw_type_error(ctx, "ui.height(h): h is not a widget this page made") }
-    return quickjs.new_int(ctx, ui.get_height(h))
+    return quickjs.new_int(ctx, ui.get_height(h as Widget))
 }
 
 // vg.measure(text, size): { width, height, ascent, descent } in pixels, as
@@ -2082,7 +2082,7 @@ sae_ui_datagrid(p: *Page, this_val: int, argv: int) -> int {
         if nparams >= 1 {
             _e = dg_cells_(p, g, argv, argc, 5)
         } else {
-            if push_(p, ui.datagrid_widget(g)) == 0 { return sae_throw_type_error(ctx, "containers nested too deeply") }
+            if push_(p, ui.datagrid_widget(g) as int) == 0 { return sae_throw_type_error(ctx, "containers nested too deeply") }
             r = call_arg_(p, argv, 5)
             pop_(p)
             if r < 0 { return rethrow_(ctx) }
@@ -2399,7 +2399,7 @@ sae_ui_datagrid_widget(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     g = dgrid_arg_(p, argv, argc)
     if g == null { return sae_throw_type_error(ctx, "ui.datagrid_widget: g is not a grid this page made") }
-    return quickjs.new_int(ctx, ui.datagrid_widget(g))
+    return quickjs.new_int(ctx, ui.datagrid_widget(g) as int)
 }
 
 // ui.datagrid_set_height(g, px): the grid shows the rows that fit in px, at
@@ -2573,7 +2573,7 @@ sae_ui_datagrid_editor(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     g = dgrid_arg_(p, argv, argc)
     if g == null { return sae_throw_type_error(ctx, "ui.datagrid_editor: g is not a grid this page made") }
-    return quickjs.new_int(ctx, ui.datagrid_editor(g))
+    return quickjs.new_int(ctx, ui.datagrid_editor(g) as int)
 }
 
 // ui.datagrid_has_focus(g) -> boolean: the keyboard focus is in the grid (a
@@ -2590,7 +2590,7 @@ sae_ui_datagrid_has_focus(p: *Page, this_val: int, argv: int) -> int {
 
 // 1 when the focused widget is `w` or inside it (its nearest registered
 // ancestors, as aether-ui's on_key(widget) scopes keys).
-focus_within_(w: int) -> int {
+focus_within_(w: Widget) -> int {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     f = ui.focused_widget()
     hops = 0
@@ -2769,8 +2769,8 @@ sae_ui_datagrid_float(p: *Page, this_val: int, argv: int) -> int {
     h = arg_int_(ctx, argv, argc, 6, 0)
     if w < 1 || h < 1 || w > 8000 || h > 8000 { return sae_throw_type_error(ctx, "ui.datagrid_float(g, row, col, dx, dy, w, h): w and h are 1 to 8000") }
     f = ui.datagrid_float(g, arg_int_(ctx, argv, argc, 1, 0), arg_int_(ctx, argv, argc, 2, 0), arg_int_(ctx, argv, argc, 3, 0), arg_int_(ctx, argv, argc, 4, 0), w, h)
-    if f != 0 { list.add(p.stacks, mem.long_to_ptr(f)) }
-    return quickjs.new_int(ctx, f)
+    if f != 0 { list.add(p.stacks, mem.long_to_ptr(f as int)) }
+    return quickjs.new_int(ctx, f as int)
 }
 
 // ui.datagrid_float_move(g, f, row, col, dx, dy, w, h): float f elsewhere or another size; 1 when it is one of the grid's.
@@ -2783,7 +2783,7 @@ sae_ui_datagrid_float_move(p: *Page, this_val: int, argv: int) -> int {
     w = arg_int_(ctx, argv, argc, 6, 0)
     h = arg_int_(ctx, argv, argc, 7, 0)
     if w < 1 || h < 1 || w > 8000 || h > 8000 { return sae_throw_type_error(ctx, "ui.datagrid_float_move: w and h are 1 to 8000") }
-    r = ui.datagrid_float_move(g, arg_int_(ctx, argv, argc, 1, 0), arg_int_(ctx, argv, argc, 2, 0), arg_int_(ctx, argv, argc, 3, 0), arg_int_(ctx, argv, argc, 4, 0), arg_int_(ctx, argv, argc, 5, 0), w, h)
+    r = ui.datagrid_float_move(g, arg_int_(ctx, argv, argc, 1, 0) as Widget, arg_int_(ctx, argv, argc, 2, 0), arg_int_(ctx, argv, argc, 3, 0), arg_int_(ctx, argv, argc, 4, 0), arg_int_(ctx, argv, argc, 5, 0), w, h)
     return quickjs.new_int(ctx, r)
 }
 
@@ -2794,7 +2794,7 @@ sae_ui_datagrid_float_remove(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     g = dgrid_arg_(p, argv, argc)
     if g == null { return sae_throw_type_error(ctx, "ui.datagrid_float_remove: g is not a grid this page made") }
-    r = ui.datagrid_float_remove(g, arg_int_(ctx, argv, argc, 1, 0))
+    r = ui.datagrid_float_remove(g, arg_int_(ctx, argv, argc, 1, 0) as Widget)
     return quickjs.new_int(ctx, r)
 }
 
@@ -2807,7 +2807,7 @@ sae_ui_datagrid_float_takes_clicks(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     g = dgrid_arg_(p, argv, argc)
     if g == null { return sae_throw_type_error(ctx, "ui.datagrid_float_takes_clicks: g is not a grid this page made") }
-    r = ui.datagrid_float_takes_clicks(g, arg_int_(ctx, argv, argc, 1, 0), arg_int_(ctx, argv, argc, 2, 1))
+    r = ui.datagrid_float_takes_clicks(g, arg_int_(ctx, argv, argc, 1, 0) as Widget, arg_int_(ctx, argv, argc, 2, 1))
     return quickjs.new_int(ctx, r)
 }
 
@@ -2899,7 +2899,7 @@ sae_ui_textarea(p: *Page, this_val: int, argv: int) -> int {
     h = ui.textarea(mem.long_to_ptr(top_(p)), placeholder, on_change)
     track_(p, h, ref)
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // ui.text_measure(h, text) -> how wide text would be in label h's font.
@@ -2909,7 +2909,7 @@ sae_ui_text_measure(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = arg_int_(ctx, argv, argc, 0, 0)
     if owned_(p, h) == 0 { return sae_throw_type_error(ctx, "ui.text_measure(h, text): h is not a widget this page made") }
-    return quickjs.new_int(ctx, ui.text_measure(h, arg_str_(ctx, argv, argc, 1)))
+    return quickjs.new_int(ctx, ui.text_measure(h as Widget, arg_str_(ctx, argv, argc, 1)))
 }
 
 // ---- The block's verbs: inside ui.datagrid(..., () => { ... }) the grid is
@@ -3076,7 +3076,7 @@ sae_ui_get_text(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = arg_int_(ctx, argv, argc, 0, 0)
     if owned_(p, h) == 0 { return sae_throw_type_error(ctx, "get_text(h): h is not a widget this page made") }
-    return quickjs.new_string(ctx, ui.get_text(h))
+    return quickjs.new_string(ctx, ui.get_text(h as Widget))
 }
 
 sae_ui_set_text(p: *Page, this_val: int, argv: int) -> int {
@@ -3086,10 +3086,10 @@ sae_ui_set_text(p: *Page, this_val: int, argv: int) -> int {
     h = arg_int_(ctx, argv, argc, 0, 0)
     if owned_(p, h) == 0 { return sae_throw_type_error(ctx, "set_text(h, s): h is not a widget this page made") }
     t = arg_str_(ctx, argv, argc, 1)
-    ui.set_text(h, t)
+    ui.set_text(h as Widget, t)
     // A button's caption too (Start / Pause): aether-ui keeps that in its own
     // setter, a no-op on anything that is not a button.
-    _b = ui.set_button_label(h, t)
+    _b = ui.set_button_label(h as Widget, t)
     return 0
 }
 
@@ -3103,7 +3103,7 @@ sae_ui_clear(p: *Page, this_val: int, argv: int) -> int {
     h = arg_int_(ctx, argv, argc, 0, 0)
     if own_stack_(p, h) == 0 { return sae_throw_type_error(ctx, "clear(h): h is not a vstack, hstack or grid this page made") }
     drop_held_(ctx, p, h, 0)
-    ui.clear_children(h)
+    ui.clear_children(h as Widget)
     return 0
 }
 
@@ -3129,8 +3129,8 @@ sae_ui_on_double_click(p: *Page, this_val: int, argv: int) -> int {
     if h == 0 { return sae_throw_type_error(ctx, "on_double_click(h, fn): h is not a widget this page made") }
     ref = held_fn_(ctx, argv, argc, 1)
     if ref == 0 { return sae_throw_type_error(ctx, "on_double_click(h, fn): fn must be a function") }
-    track_(p, h, ref)
-    _d = ui.on_double_click(h, || { fire_click_(p, ref) })
+    track_(p, h as Widget, ref)
+    _d = ui.on_double_click(h as Widget, || { fire_click_(p, ref) })
     return 0
 }
 
@@ -3144,7 +3144,7 @@ sae_ui_onclick(p: *Page, this_val: int, argv: int) -> int {
         return sae_throw_type_error(ctx, "onclick(fn): fn must be a function")
     }
     ref = hold_arg_(ctx, argv, 0)
-    track_(p, target, ref)
+    track_(p, target as Widget, ref)
     ui.onclick(mem.long_to_ptr(target), || { fire_click_(p, ref) })
     return 0
 }
@@ -3197,7 +3197,7 @@ sae_ui_text_bound(p: *Page, this_val: int, argv: int) -> int {
     long t = now_ns_()
     h = ui.text_bound(mem.long_to_ptr(top_(p)), st, prefix, suffix)
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // --- the page API: vg (AeVG vector graphics) ---
@@ -3335,7 +3335,7 @@ sae_ui_toggle(p: *Page, this_val: int, argv: int) -> int {
     h = ui.toggle(mem.long_to_ptr(top_(p)), label, |on: int| { fire_num_(p, ref, on, "a toggle handler") })
     track_(p, h, ref)
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // slider(min, max, initial, onChange(value))
@@ -3349,7 +3349,7 @@ sae_ui_slider(p: *Page, this_val: int, argv: int) -> int {
                   arg_num_(ctx, argv, argc, 2, 0.0), |v: float| { fire_num_(p, ref, v, "a slider handler") })
     track_(p, h, ref)
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // scrollbar(vertical, min, max, page, value, onChange(value)): a windowing
@@ -3368,7 +3368,7 @@ sae_ui_scrollbar(p: *Page, this_val: int, argv: int) -> int {
                      |v: float| { fire_num_(p, ref, v, "a scrollbar handler") })
     track_(p, h, ref)
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 // set_scrollbar(h, min, max, page, value): range, window and value at once,
@@ -3379,7 +3379,7 @@ sae_ui_set_scrollbar(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "set_scrollbar(h, min, max, page, value): h is not a widget this page made") }
-    _h = ui.scrollbar_set(h, arg_num_(ctx, argv, argc, 1, 0.0), arg_num_(ctx, argv, argc, 2, 1.0),
+    _h = ui.scrollbar_set(h as Widget, arg_num_(ctx, argv, argc, 1, 0.0), arg_num_(ctx, argv, argc, 2, 1.0),
                           arg_num_(ctx, argv, argc, 3, 0.0), arg_num_(ctx, argv, argc, 4, 0.0))
     return 0
 }
@@ -3392,7 +3392,7 @@ sae_ui_scrollbar_steps(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "scrollbar_steps(h, step, pageStep): h is not a widget this page made") }
-    _h = ui.scrollbar_steps(h, arg_num_(ctx, argv, argc, 1, 1.0), arg_num_(ctx, argv, argc, 2, 0.0))
+    _h = ui.scrollbar_steps(h as Widget, arg_num_(ctx, argv, argc, 1, 1.0), arg_num_(ctx, argv, argc, 2, 0.0))
     return 0
 }
 
@@ -3403,7 +3403,7 @@ sae_ui_get_scrollbar(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "get_scrollbar(h): h is not a widget this page made") }
-    return quickjs.new_float(ctx, ui.scrollbar_value(h))
+    return quickjs.new_float(ctx, ui.scrollbar_value(h as Widget))
 }
 
 // scrollbar_range(h): [min, max, page].
@@ -3413,7 +3413,7 @@ sae_ui_scrollbar_range(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "scrollbar_range(h): h is not a widget this page made") }
-    return json_value_(ctx, "[${ui.scrollbar_min(h)}, ${ui.scrollbar_max(h)}, ${ui.scrollbar_page(h)}]")
+    return json_value_(ctx, "[${ui.scrollbar_min(h as Widget)}, ${ui.scrollbar_max(h as Widget)}, ${ui.scrollbar_page(h as Widget)}]")
 }
 
 // --- the page API: context menus ---
@@ -3523,7 +3523,7 @@ page_menus_free_(p: *Page) {
 
 // Open the context menu: the page's items (held array `items`, 0 none),
 // a divider, sae's section; popped at `anchor`.
-open_menu_(b: *Browser, p: *Page, items: int, anchor: int) {
+open_menu_(b: *Browser, p: *Page, items: int, anchor: Widget) {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     if b.menu_h == 0 { b.menu_h = ui.menu("context") }
     m = b.menu_h
@@ -3600,8 +3600,8 @@ show_source_(b: *Browser) {
     if b.page != null { url = (b.page as *Page).url }
     w = ui.window_create("Source of ${url}", 760, 560)
     r = ui.root_vstack(4)
-    _t = ui.text(mem.long_to_ptr(r), "Source of ${url}")
-    ta = ui.textarea(mem.long_to_ptr(r), "", |s: string| { })
+    _t = ui.text(mem.long_to_ptr(r as int), "Source of ${url}")
+    ta = ui.textarea(mem.long_to_ptr(r as int), "", |s: string| { })
     ui.set_text(ta, b.source)
     _fw = ui.fill_width(ta)
     _fh = ui.fill_height(ta)
@@ -3618,20 +3618,20 @@ show_inspect_(b: *Browser) {
     _a = strbuilder.append(sb, "${p.url}\n")
     _b = strbuilder.append(sb, "${list.size(p.vg_nodes)} vg shapes handed to the page\n\n")
     last = aether_ui_widget_count_impl()
-    h = p.root
+    h = p.root as int
     while h <= last {
-        if h == p.root || h >= p.first_handle {
+        if h == p.root as int || h >= p.first_handle {
             depth = 0
-            q = aether_ui_widget_parent_impl(h)
+            q = aether_ui_widget_parent_impl(h as Widget)
             while q != 0 && q != p.root && depth < 40 {
                 depth = depth + 1
                 q = aether_ui_widget_parent_impl(q)
             }
-            if h == p.root || q == p.root {
+            if h == p.root as int || q == p.root {
                 pad = ""
                 k = 0
                 while k < depth { pad = "${pad}  "; k = k + 1 }
-                txt = ui.get_text(h)
+                txt = ui.get_text(h as Widget)
                 if string.length(txt) > 60 { txt = string.concat(string.substring(txt, 0, 57), "...") }
                 _c = strbuilder.append(sb, "${pad}#${h}  ${txt}\n")
             }
@@ -3640,8 +3640,8 @@ show_inspect_(b: *Browser) {
     }
     w = ui.window_create("Inspect ${p.url}", 560, 600)
     r = ui.root_vstack(4)
-    _t = ui.text(mem.long_to_ptr(r), "Inspect ${p.url}")
-    ta = ui.textarea(mem.long_to_ptr(r), "", |s: string| { })
+    _t = ui.text(mem.long_to_ptr(r as int), "Inspect ${p.url}")
+    ta = ui.textarea(mem.long_to_ptr(r as int), "", |s: string| { })
     ui.set_text(ta, strbuilder.finish(sb))
     _fw = ui.fill_width(ta)
     _fh = ui.fill_height(ta)
@@ -3691,8 +3691,8 @@ sae_ui_context_menu(p: *Page, this_val: int, argv: int) -> int {
         // wins, so a right click there is not the page's).
         if target != 0 && is_vg == 0 {
             b = p.browser as *Browser
-            ui.on_secondary_click(target, |x: float, y: float| {
-                open_menu_(b, p, page_menu_items_(p, target), target)
+            ui.on_secondary_click(target as Widget, |x: float, y: float| {
+                open_menu_(b, p, page_menu_items_(p, target), target as Widget)
             })
         }
     }
@@ -3709,7 +3709,7 @@ sae_ui_picker(p: *Page, this_val: int, argv: int) -> int {
     h = ui.picker(mem.long_to_ptr(top_(p)), |i: int| { fire_num_(p, ref, i, "a picker handler") })
     track_(p, h, ref)
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 sae_ui_picker_add(p: *Page, this_val: int, argv: int) -> int {
@@ -3718,7 +3718,7 @@ sae_ui_picker_add(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "picker_add(h, item): h is not a widget this page made") }
-    ui.picker_add(null, h, arg_str_(ctx, argv, argc, 1))
+    ui.picker_add(null, h as Widget, arg_str_(ctx, argv, argc, 1))
     return 0
 }
 
@@ -3730,7 +3730,7 @@ sae_ui_progressbar(p: *Page, this_val: int, argv: int) -> int {
     long t = now_ns_()
     h = ui.progressbar(mem.long_to_ptr(top_(p)), arg_num_(ctx, argv, argc, 0, 0.0))
     ui_done_(p, t)
-    return quickjs.new_int(ctx, h)
+    return quickjs.new_int(ctx, h as int)
 }
 
 sae_ui_set_progress(p: *Page, this_val: int, argv: int) -> int {
@@ -3739,7 +3739,7 @@ sae_ui_set_progress(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "set_progress(h, f): h is not a widget this page made") }
-    ui.set_progress(h, arg_num_(ctx, argv, argc, 1, 0.0))
+    ui.set_progress(h as Widget, arg_num_(ctx, argv, argc, 1, 0.0))
     return 0
 }
 
@@ -3749,7 +3749,7 @@ sae_ui_set_toggle(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "set_toggle(h, on): h is not a widget this page made") }
-    ui.set_toggle(h, arg_int_(ctx, argv, argc, 1, 0))
+    ui.set_toggle(h as Widget, arg_int_(ctx, argv, argc, 1, 0))
     return 0
 }
 
@@ -3759,7 +3759,7 @@ sae_ui_get_toggle(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "get_toggle(h): h is not a widget this page made") }
-    return quickjs.new_int(ctx, ui.get_toggle(h))
+    return quickjs.new_int(ctx, ui.get_toggle(h as Widget))
 }
 
 sae_ui_set_slider(p: *Page, this_val: int, argv: int) -> int {
@@ -3768,7 +3768,7 @@ sae_ui_set_slider(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "set_slider(h, v): h is not a widget this page made") }
-    ui.set_slider(h, arg_num_(ctx, argv, argc, 1, 0.0))
+    ui.set_slider(h as Widget, arg_num_(ctx, argv, argc, 1, 0.0))
     return 0
 }
 
@@ -3778,7 +3778,7 @@ sae_ui_get_slider(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "get_slider(h): h is not a widget this page made") }
-    return quickjs.new_float(ctx, ui.get_slider(h))
+    return quickjs.new_float(ctx, ui.get_slider(h as Widget))
 }
 
 // --- the page API: styles (a CSS-alike, after Swiby and Tsyne) ---
@@ -3984,7 +3984,7 @@ sae_ui_add_class(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "add_class(h, name): h is not a widget this page made") }
-    ui.add_css_class(h, own_(arg_str_(ctx, argv, argc, 1)))
+    ui.add_css_class(h as Widget, own_(arg_str_(ctx, argv, argc, 1)))
     return 0
 }
 
@@ -3995,7 +3995,7 @@ sae_ui_style_id(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "style_id(h, name): h is not a widget this page made") }
-    ui.style_id(h, own_(arg_str_(ctx, argv, argc, 1)))
+    ui.style_id(h as Widget, own_(arg_str_(ctx, argv, argc, 1)))
     return 0
 }
 
@@ -4009,7 +4009,7 @@ sae_ui_set_visible(p: *Page, this_val: int, argv: int) -> int {
     if h == 0 { return sae_throw_type_error(ctx, "set_visible(h, on): h is not a widget this page made") }
     hidden = 1
     if arg_int_(ctx, argv, argc, 1, 0) != 0 { hidden = 0 }
-    _r = ui.set_hidden(h, hidden)
+    _r = ui.set_hidden(h as Widget, hidden)
     return 0
 }
 
@@ -6437,8 +6437,8 @@ sqlite_start_(b: *Browser, manifest: ptr) -> string {
 // An app sqlite_start_ refused: say why in the window and the console, and
 // run no page.
 sqlite_refuse_app_(b: *Browser, why: string) {
-    ui.text(mem.long_to_ptr(b.content), "This app cannot start:")
-    ui.text(mem.long_to_ptr(b.content), why)
+    ui.text(mem.long_to_ptr(b.content as int), "This app cannot start:")
+    ui.text(mem.long_to_ptr(b.content as int), why)
     set_status_(b, "error: ${why}")
     say_("sae: ${why}")
     b.last_ok = 0
@@ -7433,7 +7433,7 @@ sae_ui_image(p: *Page, this_val: int, argv: int) -> int {
     ui.image_size(h, pw, ph)
     ui_done_(p, t)
     raster_add_(p, 0 - h, null, null, pw * ph * 4, pw, ph)
-    return container_(p, argv, argc, h)
+    return container_(p, argv, argc, h as int)
 }
 
 // ===== wave1/gfx: the page API: 3D scenes drawn by ae3d (gfx) =====
@@ -9242,7 +9242,7 @@ sae_gfx_view(p: *Page, this_val: int, argv: int) -> int {
 // in Page: four agents share that struct, and a dead entry (a page that has
 // gone) is pruned on the next lookup, so nothing here outlives its page.
 
-extern aether_ui_widget_kind_impl(handle: int) -> string
+extern aether_ui_widget_kind_impl(handle: Widget) -> string
 extern sae_prelude() -> string
 
 struct AePage {
@@ -9547,10 +9547,10 @@ sae_ae_bind(p: *Page, this_val: int, argv: int) -> int {
     if owned_(p, w) == 0 { return sae_throw_type_error(ctx, "bind(widget, state): widget is not one this page made") }
     cell = arg_int_(ctx, argv, argc, 2, 0)
     inv = arg_int_(ctx, argv, argc, 3, 0)
-    if what == "value" { ui.bind_value(w, cell) }
-    else if what == "enabled" { ui.bind_enabled(w, cell, inv) }
-    else if what == "hidden" { ui.bind_hidden(w, cell, inv) }
-    else { ui.bind_text(w, cell) }
+    if what == "value" { ui.bind_value(w as Widget, cell) }
+    else if what == "enabled" { ui.bind_enabled(w as Widget, cell, inv) }
+    else if what == "hidden" { ui.bind_hidden(w as Widget, cell, inv) }
+    else { ui.bind_text(w as Widget, cell) }
     return 0
 }
 
@@ -9562,7 +9562,7 @@ sae_ae_widget_kind(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = arg_int_(ctx, argv, argc, 0, 0)
     if owned_(p, h) == 0 { return quickjs.new_string(ctx, "") }
-    return quickjs.new_string(ctx, own_(aether_ui_widget_kind_impl(h)))
+    return quickjs.new_string(ctx, own_(aether_ui_widget_kind_impl(h as Widget)))
 }
 
 // ui._top(): the container the next widget attaches to (0 outside a
@@ -9587,7 +9587,7 @@ sae_ae_remove_child(p: *Page, this_val: int, argv: int) -> int {
         return sae_throw_type_error(ctx, "remove_child(parent, child): not widgets this page made")
     }
     drop_held_(ctx, p, child, 1)
-    ui.remove_child(parent, child)
+    ui.remove_child(parent as Widget, child as Widget)
     return 0
 }
 
@@ -9598,7 +9598,7 @@ sae_ae_set_enabled(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "set_enabled(h, on): h is not a widget this page made") }
-    _r = ui.style_enabled(h, quickjs.arg_bool(ctx, argv, 1))
+    _r = ui.style_enabled(h as Widget, quickjs.arg_bool(ctx, argv, 1))
     return 0
 }
 
@@ -9611,7 +9611,7 @@ sae_ui_tooltip(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     h = own_arg_(p, argv, argc)
     if h == 0 { return sae_throw_type_error(ctx, "tooltip(h, text): h is not a widget this page made") }
-    _r = ui.style_tooltip(h, arg_str_(ctx, argv, argc, 1))
+    _r = ui.style_tooltip(h as Widget, arg_str_(ctx, argv, argc, 1))
     return quickjs.new_int(ctx, h)
 }
 
@@ -16200,10 +16200,10 @@ page_new_(b: *Browser, url: string, absent: string, http_scopes: string, seeks: 
     p.ctx = engine_new_(b.page_mem)
     list.add(b.pages, p as ptr)
     api_register_(p)
-    p.root = ui.vstack(mem.long_to_ptr(b.content), 4)
+    p.root = ui.vstack(mem.long_to_ptr(b.content as int), 4)
     // After the root: it is the browser's, like the content area it sits in.
     p.first_handle = aether_ui_widget_count_impl() + 1
-    push_(p, p.root)
+    push_(p, p.root as int)
     return p
 }
 
@@ -16673,8 +16673,8 @@ load_(b: *Browser, url: string) {
     if b.addr != 0 { ui.set_text(b.addr, final_url) }
 
     if err != "" {
-        ui.text(mem.long_to_ptr(b.content), "Could not load ${url}")
-        ui.text(mem.long_to_ptr(b.content), err)
+        ui.text(mem.long_to_ptr(b.content as int), "Could not load ${url}")
+        ui.text(mem.long_to_ptr(b.content as int), err)
         set_status_(b, "error: ${err}")
         println("sae: could not load ${url}: ${err}")
         b.last_ok = 0
@@ -16695,8 +16695,8 @@ load_(b: *Browser, url: string) {
     wrapped = lw.wrapped
     lower.lowered_free(lw)
     if lerr != "" {
-        ui.text(mem.long_to_ptr(b.content), "This page could not be read:")
-        ui.text(mem.long_to_ptr(b.content), lerr)
+        ui.text(mem.long_to_ptr(b.content as int), "This page could not be read:")
+        ui.text(mem.long_to_ptr(b.content as int), lerr)
         set_status_(b, "${status} ${final_url}")
         println("sae: ${lerr}")
         b.last_ok = 0
@@ -16707,8 +16707,8 @@ load_(b: *Browser, url: string) {
     // before any of its code runs, with the reason (docs/app-capabilities.md).
     why = seek_refusal_(b, final_url, seeks)
     if why != "" {
-        ui.text(mem.long_to_ptr(b.content), "This page cannot run here:")
-        ui.text(mem.long_to_ptr(b.content), why)
+        ui.text(mem.long_to_ptr(b.content as int), "This page cannot run here:")
+        ui.text(mem.long_to_ptr(b.content as int), why)
         set_status_(b, "${status} ${final_url}")
         println("sae: ${why}")
         b.last_ok = 0
@@ -16733,8 +16733,8 @@ load_(b: *Browser, url: string) {
         }
     }
     if swhy != "" {
-        ui.text(mem.long_to_ptr(b.content), "This page cannot run here:")
-        ui.text(mem.long_to_ptr(b.content), swhy)
+        ui.text(mem.long_to_ptr(b.content as int), "This page cannot run here:")
+        ui.text(mem.long_to_ptr(b.content as int), swhy)
         set_status_(b, "${status} ${final_url}")
         println("sae: ${swhy}")
         b.last_ok = 0
@@ -16745,8 +16745,8 @@ load_(b: *Browser, url: string) {
     // here too if it climbs past its origin's root, before any of it runs.
     partition, pwhy = partition_of_(b, final_url, claim)
     if pwhy != "" {
-        ui.text(mem.long_to_ptr(b.content), "This page cannot run here:")
-        ui.text(mem.long_to_ptr(b.content), pwhy)
+        ui.text(mem.long_to_ptr(b.content as int), "This page cannot run here:")
+        ui.text(mem.long_to_ptr(b.content as int), pwhy)
         set_status_(b, "${status} ${final_url}")
         say_("sae: ${pwhy}")
         b.last_ok = 0
@@ -16766,8 +16766,8 @@ load_(b: *Browser, url: string) {
     // run before the page (README "Modules"); refused with the reason.
     mwhy = modules_prepare_(p)
     if mwhy != "" {
-        ui.text(mem.long_to_ptr(b.content), "This page's imports could not be loaded:")
-        ui.text(mem.long_to_ptr(b.content), mwhy)
+        ui.text(mem.long_to_ptr(b.content as int), "This page's imports could not be loaded:")
+        ui.text(mem.long_to_ptr(b.content as int), mwhy)
         set_status_(b, "${status} ${final_url}")
         say_("sae: ${mwhy}")
         b.last_ok = 0
@@ -16785,7 +16785,7 @@ load_(b: *Browser, url: string) {
     // page loads into an already-running window, so drain it here.
     aether_ui_surface_flush_deferred_impl()
     if ok == 0 {
-        ui.text(mem.long_to_ptr(b.content), "This page failed: see the console.")
+        ui.text(mem.long_to_ptr(b.content as int), "This page failed: see the console.")
     }
     set_status_(b, "${status} ${final_url}")
     println("sae: ${status} ${final_url} (us) fetch=${us_(t_fetch - t0)} lower=${us_(lower_ns)} parse=${us_(parse_ns)} run=${us_(run_ns)} widgets=${us_(p.ui_ns)}/${p.ui_calls} js=${us_(run_ns - p.ui_ns)}")
@@ -16943,10 +16943,10 @@ request_nav_(b: *Browser, kind: int, url: string) {
 
 // --- the window ---
 
-build_chrome_(b: *Browser, root: int) {
-    rctx = mem.long_to_ptr(root)
+build_chrome_(b: *Browser, root: Widget) {
+    rctx = mem.long_to_ptr(root as int)
     bar = ui.hstack(rctx, 4)
-    bctx = mem.long_to_ptr(bar)
+    bctx = mem.long_to_ptr(bar as int)
     ui.btn(bctx, "Back", || { request_nav_(b, NAV_BACK, "") })
     ui.btn(bctx, "Forward", || { request_nav_(b, NAV_FORWARD, "") })
     ui.btn(bctx, "Reload", || { request_nav_(b, NAV_RELOAD, "") })
@@ -16978,7 +16978,7 @@ build_chrome_(b: *Browser, root: int) {
 // The scrolling area pages build into. In app mode it is all there is.
 build_content_(b: *Browser, rctx: ptr) {
     scroller = ui.scrollview(rctx)
-    b.content = ui.vstack(mem.long_to_ptr(scroller), 4)
+    b.content = ui.vstack(mem.long_to_ptr(scroller as int), 4)
     b.body = scroller
     // A right click in the page, on nothing deeper with a menu of its own:
     // the page's menu (ui.context_menu(0, items)), then sae's section. A
@@ -17024,7 +17024,7 @@ browser_new_() -> *Browser {
     }
     b.later_timer = 0
     b.menu_h = 0
-    b.body = 0
+    b.body = 0 as Widget
     b.source = ""
     b.backend_declared = 0
     b.backend = null
@@ -17264,7 +17264,7 @@ sae_main(arg1: string, arg2: string, exe: string, ctl: @keep ptr, bus_flag: int,
         if sqlite_why == "" { sqlite_why = natives_start_(b, manifest) }   // wave1/natives
         if sqlite_why == "" { sqlite_why = backend_start_(b, manifest) }   // the app's backend
         if b.control != null { control_start_(b) }   // --control-stdio
-        build_content_(b, mem.long_to_ptr(root))
+        build_content_(b, mem.long_to_ptr(root as int))
     } else {
         build_chrome_(b, root)
         b.app_data = own_(app_data_dir_(b))
