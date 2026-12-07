@@ -10,8 +10,8 @@
 #
 #   name used inside `seal except ...`          sealed?  what to list
 #   ------------------------------------------  -------  -------------------
-#   outer top-level function                    yes      its name  (E0301 "Undefined function")
-#   `builtin` println                           yes      println   (E0301)
+#   outer top-level function                    yes      its name  (E0304 "hidden in this scope")
+#   `builtin` println                           yes      println   (E0304)
 #   module prefix (fs.read, os.getenv)          yes      the module (E0304)
 #   `string` module                             yes      `string` in backticks (bare: E0100, reserved)
 #   import std.fs as files                      yes      `files` or the real name `fs` (0.931.0; before,
@@ -21,7 +21,7 @@
 #   top-level const                             yes      its name  (E0304)
 #   a listed module's exported const (mm.K)     no       the module is enough (0.926.0; refused before)
 #   enum name (Color.RED)                       yes      the enum  (E0304)
-#   extern C function (putchar)                 yes      its name  (E0301)
+#   extern C function (putchar)                 yes      its name  (E0304)
 #   struct name as parameter type (p: *T)       no       -
 #   struct name in sizeof(T)                    no       -
 #   struct name in `p as *T`                    yes      the struct (E0200 "'T' is not a struct type")
@@ -136,8 +136,8 @@ sealed s_param_nested reject E0304 '' '    if n > 0 {
         seal except println
         _x = n
     }'
-sealed s_println     reject E0301   '' '    println("hi")'
-sealed s_outerfn     reject E0301   '' '    _x = helper(n)'
+sealed s_println     reject E0304   '' '    println("hi")'
+sealed s_outerfn     reject E0304   '' '    _x = helper(n)'
 sealed s_outerfn_ok  accept ''      'helper' '    _x = helper(n)'
 sealed s_modprefix   reject E0304   '' '    _x = string.length("ab")'
 sealed s_string_bare reject E0100   'string' '    _x = n'
@@ -146,7 +146,7 @@ sealed s_const       reject E0304   '' '    _x = K'
 sealed s_const_ok    accept ''      'K' '    _x = K'
 sealed s_enum        reject E0304   '' '    _x = Color.RED'
 sealed s_enum_ok     accept ''      'Color' '    _x = Color.RED'
-sealed s_extern      reject E0301   '' '    _x = putchar(65)'
+sealed s_extern      reject E0304   '' '    _x = putchar(65)'
 sealed s_extern_ok   accept ''      'putchar' '    _x = putchar(65)'
 sealed s_cast        reject E0200   '' '    q = p as *T
     _x = q.a'
@@ -171,7 +171,7 @@ f(n: int) -> int {
 }
 main() { println(f(1)) }
 EOP
-check s_above_seal reject E0301
+check s_above_seal reject E0304
 {   # a struct name only as a parameter type
     echo "$PRE"
     echo 'g(p: *T, n: int) -> int {
@@ -448,7 +448,7 @@ check g_closure_module accept ''
 [ "$("$work/g_closure_module" 2>&1)" = "$("$work/g_closure_local" 2>&1)" ] \
     && ok "g_closure_module runs as g_closure_local does ($("$work/g_closure_module" 2>&1))" \
     || bad "g_closure_module printed '$("$work/g_closure_module" 2>&1)', g_closure_local '$("$work/g_closure_local" 2>&1)'"
-check g_closure_module_unlisted reject "E0301.*helper"
+check g_closure_module_unlisted reject "E0304.*helper"
 # B: a listed module's exported const is admitted with the module; without
 # the module neither is.
 cat > "$work/g_module_const.ae" <<'EOP'
@@ -541,7 +541,7 @@ check h_tuple_shadow accept ''
     || bad "h_tuple_shadow printed '$("$work/h_tuple_shadow")', not 12"
 # ...but the outer function itself stays sealed: calling r unlisted is refused.
 sed 's/    return r$/    return r(1)/; s/    r, err = pair(p)/    _r, err = pair(p)/' "$work/h_tuple_shadow.ae" > "$work/h_tuple_outer.ae"
-check h_tuple_outer reject "E0301.*'r'"
+check h_tuple_outer reject "E0304.*'r'"
 # ...and a destructure may not rebind a local of the enclosing body the seal
 # hides (a parameter here): codegen has no block shadowing, so it would write
 # the hidden variable (E0304, "a local is not shadowed").

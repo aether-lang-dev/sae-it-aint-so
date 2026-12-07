@@ -226,7 +226,12 @@
 # default, docs/accelerator-routes.md) needs contrib.quickjs's raw host
 # functions and readers (aether#3970, tagged 0.963.0, first released in
 # 0.964.0); build.sh checks for them. Verified: see the commit.
-AE_PIN=0.964.0
+# 0.974.0 (2026-12-07): a real floor move. aether-ui's widget handles are a
+# distinct type, ui.Widget, and "no widget" is ui's const NO_WIDGET
+# (aether-ui 1cb4c82e); src/sae_host.ae uses both, and NO_WIDGET as a
+# module-level const of a distinct type needs aether#4003, first released in
+# 0.974.0. Verified: see the commit.
+AE_PIN=0.974.0
 
 # aeb release. v0.325 is the first tag with what sae needs: b0cc057 gives each
 # aether_source its own object (sae compiles ~170 `module.ae` files), and
@@ -255,7 +260,9 @@ AE_PIN=0.964.0
 # v0.347 (2026-11-19): a tracking move with Aether 0.923.0 (AE_PIN) and
 # aether-ui's own CI pin, no new primitive needed. Verified: sae's builds (sae,
 # sae-driver) under v0.347 on macOS, cachyos, ae-x64 and win11.
-AEB_REF=v0.347
+# v0.351 (2026-12-07): a tracking move with Aether 0.974.0 (AE_PIN) and
+# aether-ui's own CI pin, no new primitive needed. Verified: see the commit.
+AEB_REF=v0.351
 
 # Sibling checkouts, reached through the aether-ui symlink. c4858fbe adds
 # ui.timer_once and the frame clock (ui.on_frame), which sae's timers use.
@@ -423,4 +430,8 @@ AETHER_UI_URL=https://github.com/aether-lang-dev/aether-ui.git
 # (FreeBSD 15.1, GTK 4.20, Aether 0.926.0 from get.sh): tests/run_all.sh 97 of
 # 97 (spec_app_docstats once lost a race with another user clearing
 # ~/.aether/cache, passing when rerun), spraedsheet's ./run-tests.sh 13 of 13.
-AETHER_UI_REF=39d8e80817d2200192e87bd84a8c667f9bacb97a
+# 1cb4c82e (2026-12-07): a real move. aether-ui 1b951541 makes builder and
+# *_create handles the distinct type ui.Widget, not int, and 1cb4c82e names
+# "no widget" NO_WIDGET (on Aether 0.974.0); src/sae_host.ae follows both.
+# Verified: see the commit.
+AETHER_UI_REF=1cb4c82e7f3d4819a4287a29fe4b8c136f17123b

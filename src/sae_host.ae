@@ -1105,7 +1105,7 @@ sae_ui_textfield(p: *Page, this_val: int, argv: int) -> int {
     argc = quickjs.arg_count(ctx, argv)
     placeholder = own_(arg_str_(ctx, argv, argc, 0))
     e = heap.new(HeldRef)
-    e.widget = 0 as Widget
+    e.widget = ui.NO_WIDGET
     e.ref = 0
     e.kind = HK_CHANGE
     on_change = |s: string| {
@@ -1261,12 +1261,12 @@ a11y_widget_(p: *Page, h: int) -> Widget {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     if h > VG_BASE {
         n = vg_node_of_(p, h)
-        if n == null { return 0 as Widget }
+        if n == null { return ui.NO_WIDGET }
         cid = vg.scene_canvas(vg.node_scene(n))
-        if cid == 0 { return 0 as Widget }
+        if cid == 0 { return ui.NO_WIDGET }
         return ui.canvas_widget(cid)
     }
-    if h < 1 || owned_(p, h) == 0 { return 0 as Widget }
+    if h < 1 || owned_(p, h) == 0 { return ui.NO_WIDGET }
     return h as Widget
 }
 
@@ -17024,7 +17024,7 @@ browser_new_() -> *Browser {
     }
     b.later_timer = 0
     b.menu_h = 0
-    b.body = 0 as Widget
+    b.body = ui.NO_WIDGET
     b.source = ""
     b.backend_declared = 0
     b.backend = null
