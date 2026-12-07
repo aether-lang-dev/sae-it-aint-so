@@ -1814,7 +1814,7 @@ sae_ui_set_width(p: *Page, this_val: int, argv: int) -> int {
     if w == 0 { return sae_throw_type_error(ctx, "ui.set_width(h, px): h is not a widget or vg scene this page made") }
     px = arg_int_(ctx, argv, argc, 1, 0)
     if px < 0 || px > 8000 { return sae_throw_type_error(ctx, "ui.set_width(h, px): px is 0 to 8000") }
-    _w = ui.width(w, px)
+    _w = ui.style_width(w, px)
     return quickjs.new_int(ctx, h)
 }
 sae_ui_fill_width(p: *Page, this_val: int, argv: int) -> int {
@@ -5723,8 +5723,8 @@ sae_vg_resize(p: *Page, this_val: int, argv: int) -> int {
     if w < 1 || hh < 1 || w > 16384 || hh > 16384 { return sae_throw_type_error(ctx, "vg.resize(h, w, h): w and h must be 1 to 16384 px") }
     scene = vg.node_scene(n)
     cw = ui.canvas_widget(vg.scene_canvas(scene))
-    _w = ui.width(cw, w)
-    _h = ui.height(cw, hh)
+    _w = ui.style_width(cw, w)
+    _h = ui.style_height(cw, hh)
     return quickjs.new_int(ctx, h)
 }
 

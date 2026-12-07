@@ -434,4 +434,9 @@ AETHER_UI_URL=https://github.com/aether-lang-dev/aether-ui.git
 # *_create handles the distinct type ui.Widget, not int, and 1cb4c82e names
 # "no widget" NO_WIDGET (on Aether 0.974.0); src/sae_host.ae follows both.
 # Verified: see the commit.
-AETHER_UI_REF=1cb4c82e7f3d4819a4287a29fe4b8c136f17123b
+# c6ab771f (2026-12-07): a real move. aether-ui's handle-form width and
+# height are now style_width and style_height (the bare names are in-block
+# words); src/sae_host.ae's set_width and vg.resize follow. Verified:
+# ./build.sh and AETHER_UI_WITH_DRIVER=1 ./build.sh on macOS (Aether
+# 0.974.0, aeb v0.351), spec_app_resize and spec_nav pass headless.
+AETHER_UI_REF=c6ab771f70d10fc763a70e1522cec8f22d7991c8
