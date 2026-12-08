@@ -59,7 +59,7 @@ if [ -n "${SAE_AETHER_HOME:-}" ]; then
     export AETHER_HOME="$SAE_AETHER_HOME"
     PATH="$SAE_AETHER_HOME/build:$PATH"
 fi
-PATH="$ROOT/target/toolchain/bin:$PATH"
+sae_toolchain_path_ "$ROOT"
 
 DRIVER_BIN="${SAE_TEST_BIN:-$ROOT/target/build/bin/sae-driver}"
 EXTERNAL_SERVER=0

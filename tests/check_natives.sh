@@ -17,7 +17,7 @@ if [ -n "${SAE_AETHER_HOME:-}" ]; then
     export AETHER_HOME="$SAE_AETHER_HOME"
     PATH="$SAE_AETHER_HOME/build:$PATH"
 fi
-PATH="$ROOT/target/toolchain/bin:$PATH"
+sae_toolchain_path_ "$ROOT"
 fails=0
 ok()  { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }

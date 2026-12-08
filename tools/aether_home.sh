@@ -48,3 +48,21 @@ sae_aether_home_() {
     fi
     SAE_AETHER_HOME=$(cd "$_sah_sib" && pwd)
 }
+
+# sae_toolchain_path_ ROOT: put the aeb installed privately under
+# target/toolchain (tools/setup-siblings.sh) ahead of PATH, but only when it is
+# the aeb pins names. A warm target/toolchain from before a pin bump used to
+# shadow the pinned aeb on PATH and break the .build.ae compile (2026-12-08,
+# ae-x64 and cachyos, on the v0.352 bump); a stale one is now skipped with a
+# note on stderr, as a lagging ../aether is above.
+sae_toolchain_path_() {
+    _stp_bin="$1/target/toolchain/bin"
+    [ -x "$_stp_bin/aeb" ] || return 0
+    _stp_want=$(sed -n 's/^AEB_REF=//p' "$1/pins" | tail -1)
+    _stp_have=$("$_stp_bin/aeb" --version 2>/dev/null | head -1 | awk '{print $2}')
+    if [ -n "$_stp_want" ] && [ "$_stp_have" != "$_stp_want" ]; then
+        echo "sae: target/toolchain holds aeb ${_stp_have:-(unknown)}, pins say $_stp_want; using the aeb on PATH (rerun tools/setup-siblings.sh to refresh it)" >&2
+        return 0
+    fi
+    PATH="$_stp_bin:$PATH"
+}

@@ -40,7 +40,7 @@ else
     # build.sh in the stage must not take the stage's ../aether for a dev tree.
     export SAE_AETHER_HOME=none
 fi
-PATH="$ROOT/target/toolchain/bin:$PATH"
+sae_toolchain_path_ "$ROOT"
 export PATH
 
 name=$(sed -n 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$src/app.json" | head -1)

@@ -73,7 +73,7 @@ if [ -n "${SAE_AETHER_HOME:-}" ]; then
     export AETHER_HOME="$SAE_AETHER_HOME"
     PATH="$SAE_AETHER_HOME/build:$PATH"
 fi
-PATH="$ROOT/target/toolchain/bin:$PATH"
+sae_toolchain_path_ "$ROOT"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/sae-gate-probes.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
