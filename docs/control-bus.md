@@ -343,11 +343,11 @@ page: sae passes it to the app's own UI driver, on this machine, and answers
 with what the driver says.
 
 ```
-sae-bus Spreadsheet '@ui GET /widgets'                  every widget: text, geometry, state
-sae-bus Spreadsheet '@ui GET /screenshot?b64=1'         the window, a PNG as base64 text
-sae-bus Spreadsheet '@ui POST /window/key?combo=Down'   a key, as a person presses it
-sae-bus Spreadsheet '@ui POST /widget/12/click'         a widget clicked
-sae-bus Spreadsheet '@ui POST /focus/move?dir=forward'  the focus moved on as Tab moves it (dir=backward: Shift+Tab); says what has it now
+sae-bus Spraedsheet '@ui GET /widgets'                  every widget: text, geometry, state
+sae-bus Spraedsheet '@ui GET /screenshot?b64=1'         the window, a PNG as base64 text
+sae-bus Spraedsheet '@ui POST /window/key?combo=Down'   a key, as a person presses it
+sae-bus Spraedsheet '@ui POST /widget/12/click'         a widget clicked
+sae-bus Spraedsheet '@ui POST /focus/move?dir=forward'  the focus moved on as Tab moves it (dir=backward: Shift+Tab); says what has it now
 ```
 
 Only a short list of paths is passed (what a person at the window can do:
