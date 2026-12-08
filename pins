@@ -262,7 +262,11 @@ AE_PIN=0.974.0
 # sae-driver) under v0.347 on macOS, cachyos, ae-x64 and win11.
 # v0.351 (2026-12-07): a tracking move with Aether 0.974.0 (AE_PIN) and
 # aether-ui's own CI pin, no new primitive needed. Verified: see the commit.
-AEB_REF=v0.351
+# v0.352 (2026-12-08): a tracking bump, no new primitive needed and no build-file
+# change. v0.352 skips up-to-date c, cpp, zig, dart and moonbit steps and works out
+# regen caps over a module's whole import closure; its floor is still Aether 0.967.0.
+# Verified: the build compiles (see the commit).
+AEB_REF=v0.352
 
 # Sibling checkouts, reached through the aether-ui symlink. c4858fbe adds
 # ui.timer_once and the frame clock (ui.on_frame), which sae's timers use.
