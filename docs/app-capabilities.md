@@ -300,6 +300,29 @@ A page's top can keep its own state to a directory of that origin instead:
 
 `tests/spec_partition.ae` and the escape corpus's `other_partition` hold it.
 
+## Memory
+
+A web page's heap is 32 MB. A page that needs more says so at its top,
+among its seeks, with a `"memory <MB>"` line (33 to 2048, one per page; a
+module cannot):
+
+```ts
+"memory 512";
+```
+
+The person decides, once per origin (the storage scope: an origin, or a
+file page's folder): the first time a page of it asks, it runs with 32 MB
+and a bar under the address asks "This page asks for up to 512 MB of memory
+(a page has 32). Allow it for <origin>?". Allow keeps the grant and loads the
+page again with the heap it asked for; Not now keeps the refusal and the page
+goes on as it is; neither is asked again. The answers are kept in
+`<storage root>/.memory-grants` (a line per origin: its key, a tab, the
+megabytes, 0 for refused), beside the origins' folders and in none of them,
+so no page can write it; delete a line to be asked again. A page asking
+more than its origin was granted runs with 32 MB and is not asked again. An
+installed app's heap is app.json's `memory` and `SAE_PAGE_MEM` (tests) comes
+first; for both the line changes nothing (logged). tests/spec_memory.ae.
+
 ## Why scopes, not reasons
 
 A page could say *why* it wants something ("to save your settings"), but

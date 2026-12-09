@@ -36,7 +36,7 @@ expect env_ "app_data_dir_ browser_new_ bus_ui_ clock_start_ control_gone_ esc_c
 expect os.getenv "env_"
 expect page_time_ms_ "browser_new_"
 expect worker_time_ms_ "browser_new_"
-expect storage_dir_ "page_new_ sqlite_start_"
+expect storage_dir_ "memory_place_ page_new_ sqlite_start_"
 expect home_dir_ "app_data_dir_ read_capabilities_ storage_dir_"
 expect temp_dir_ "read_capabilities_"
 expect app_data_dir_ "read_capabilities_ sae_main"

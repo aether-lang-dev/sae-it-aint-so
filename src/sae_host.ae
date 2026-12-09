@@ -117,6 +117,12 @@ struct Browser {
     pending_url: string
     nav_timer: int
     page_mem: long
+    mem_fixed: int     // 1: SAE_PAGE_MEM or app.json set page_mem; a page's "memory" line changes nothing
+    ask_bar: Widget    // the bar asking the person to grant an origin more memory (hidden but while it asks)
+    ask_text: Widget
+    ask_path: string   // where the answer is kept, the origin it asks for (memory_place_), and how many megabytes
+    ask_key: string
+    ask_mb: int
     probe_dir: string  // SAE_SANDBOX_PROBE: the canary folder of the sandbox probe (tests), "" when off
     probe_port: int    // AETHER_UI_TEST_PORT, which the probe tries to connect to
     later: ptr         // std.list of *LaterJob: effects a page asked for, done once no entry is running ("after the entry")
@@ -16128,7 +16134,7 @@ api_register_(p: *Page) {
     ae_register_(p)
 }
 
-page_new_(b: *Browser, url: string, absent: string, http_scopes: string, seeks: string, optional: string, imports: string, wrapped: int, partition: string) -> *Page {
+page_new_(b: *Browser, url: string, absent: string, http_scopes: string, seeks: string, optional: string, imports: string, wrapped: int, partition: string, heap_bytes: long) -> *Page {
     p = heap.new(Page)
     p.browser = b
     p.url = own_(url)
@@ -16197,7 +16203,7 @@ page_new_(b: *Browser, url: string, absent: string, http_scopes: string, seeks: 
     p.on_appearance = 0
     p.on_interrupted = 0
     p.interrupting = 0
-    p.ctx = engine_new_(b.page_mem)
+    p.ctx = engine_new_(heap_bytes)
     list.add(b.pages, p as ptr)
     api_register_(p)
     p.root = ui.vstack(mem.long_to_ptr(b.content as int), 4)
@@ -16691,6 +16697,7 @@ load_(b: *Browser, url: string) {
     optional = own_(lw.optional)
     page_scopes = own_(lw.scopes)
     claim = own_(lw.partition)
+    asked_mb = lw.memory
     imports = own_(lw.imports)
     wrapped = lw.wrapped
     lower.lowered_free(lw)
@@ -16760,8 +16767,36 @@ load_(b: *Browser, url: string) {
         }
     }
 
-    p = page_new_(b, final_url, absent, scopes, seeks, optional, imports, wrapped, partition)
+    // Its "memory" line: the heap its origin was granted (asked once, the
+    // answer kept), else the default, and the person asked after it loads.
+    long heap_bytes = b.page_mem
+    ask_mem = 0
+    memory_ask_hide_(b)
+    if asked_mb > 0 {
+        if b.mem_fixed == 1 {
+            say_("sae: ${final_url}: memory ${asked_mb} changes nothing here: this context sets the heap")
+        } else {
+            mpath, mkey = memory_place_(b, final_url)
+            granted = memory_granted_(mpath, mkey)
+            long want = asked_mb
+            want = want * 1048576
+            if granted >= asked_mb && want > heap_bytes {
+                heap_bytes = want
+                say_("sae: ${final_url}: memory ${asked_mb} MB, granted to ${mkey}")
+            } else if granted < 0 {
+                ask_mem = 1
+                say_("sae: ${final_url}: asks for ${asked_mb} MB of memory; asking the person")
+            } else {
+                say_("sae: ${final_url}: asks for ${asked_mb} MB of memory; ${mkey} was not granted it (${granted} MB)")
+            }
+        }
+    }
+    p = page_new_(b, final_url, absent, scopes, seeks, optional, imports, wrapped, partition, heap_bytes)
     b.page = p
+    if ask_mem == 1 {
+        apath, akey = memory_place_(b, final_url)
+        memory_ask_(b, apath, akey, asked_mb)
+    }
     // ===== wave1/imports: the page's static imports, fetched, lowered and
     // run before the page (README "Modules"); refused with the reason.
     mwhy = modules_prepare_(p)
@@ -16971,8 +17006,101 @@ build_chrome_(b: *Browser, root: Widget) {
         b.nav_typed = 1   // the person asked, not the page: see run_nav_
     })
     b.status = ui.text(rctx, "")
+    // Asking the person to grant this origin more memory (a page's "memory"
+    // line): shown only while it asks.
+    b.ask_bar = ui.hstack(rctx, 6)
+    actx = mem.long_to_ptr(b.ask_bar as int)
+    b.ask_text = ui.text(actx, "")
+    ui.btn(actx, "Allow", || { memory_answer_(b, 1) })
+    ui.btn(actx, "Not now", || { memory_answer_(b, 0) })
+    _ah = ui.set_hidden(b.ask_bar, 1)
     ui.divider(rctx)
     build_content_(b, rctx)
+}
+
+// --- memory grants: a page's "memory" line, granted per origin ---
+
+// Where the answers are kept, and the origin a grant is for (its storage
+// scope: an origin's, a file folder's): a file in the storage root, one line
+// per origin, its key, a tab, the megabytes granted (0: refused); beside the
+// origins' folders and in none of them, so no page can write it. Worked out
+// at a load and in the chrome's bar, never in a page's entry.
+memory_place_(b: *Browser, url: string) -> (string, string) {
+    d = storage_dir_(b, url, "")
+    return "${dir_of_(d)}/.memory-grants", base_name_(d)
+}
+
+// The megabytes granted to `key`: -1 when it was never asked, 0 refused.
+memory_granted_(path: string, key: string) -> int {
+    text, err = fs.read(path)
+    if err != "" { return -1 }
+    lines = string.split(text, "\n")
+    n = string.string_array_size(lines)
+    out = -1
+    i = 0
+    while i < n {
+        line = string.string_array_get(lines, i)
+        if string.starts_with(line, "${key}\t") == 1 {
+            v, verr = string.to_int(string.substring(line, string.length(key) + 1, string.length(line)))
+            if verr == "" { out = v }
+        }
+        i = i + 1
+    }
+    string.string_array_free(lines)
+    return out
+}
+
+memory_keep_(path: string, key: string, mb: int) {
+    text, _err = fs.read(path)
+    lines = string.split(text, "\n")
+    n = string.string_array_size(lines)
+    out = ""
+    i = 0
+    while i < n {
+        line = string.string_array_get(lines, i)
+        if line != "" && string.starts_with(line, "${key}\t") == 0 { out = "${out}${line}\n" }
+        i = i + 1
+    }
+    string.string_array_free(lines)
+    _m = fs.mkdir_p(dir_of_(path))
+    werr = fs.write_atomic(path, string.bytes("${out}${key}\t${mb}\n"))
+    if werr != "" { say_("sae: the memory grant for ${key} could not be kept: ${werr}") }
+}
+
+memory_ask_(b: *Browser, path: string, key: string, mb: int) {
+    if b.ask_bar as int == 0 { return }
+    b.ask_path = own_(path)
+    b.ask_key = own_(key)
+    b.ask_mb = mb
+    ui.set_text(b.ask_text, "This page asks for up to ${mb} MB of memory (a page has 32). Allow it for ${key}?")
+    _as = ui.set_hidden(b.ask_bar, 0)
+}
+
+memory_ask_hide_(b: *Browser) {
+    if b.ask_bar as int != 0 {
+        _ah = ui.set_hidden(b.ask_bar, 1)
+        ui.set_text(b.ask_text, "")
+    }
+    b.ask_key = ""
+}
+
+// The person's answer, kept for the origin: allowed, the page is loaded
+// again with the heap it asked for; not now, it stays as it is and is not
+// asked again.
+memory_answer_(b: *Browser, yes: int) {
+    if b.ask_key == "" { return }
+    key = b.ask_key
+    path = b.ask_path
+    mb = b.ask_mb
+    memory_ask_hide_(b)
+    if yes == 1 {
+        memory_keep_(path, key, mb)
+        say_("sae: ${key} granted ${mb} MB of memory")
+        request_nav_(b, NAV_RELOAD, "")
+    } else {
+        memory_keep_(path, key, 0)
+        say_("sae: ${key} not granted more memory")
+    }
 }
 
 // The scrolling area pages build into. In app mode it is all there is.
@@ -17084,10 +17212,19 @@ browser_new_() -> *Browser {
     b.esc_coarse = 0
     b.clip_read_granted = 0
     b.nav_typed = 0
+    b.mem_fixed = 0
+    b.ask_bar = 0 as Widget
+    b.ask_text = 0 as Widget
+    b.ask_path = ""
+    b.ask_key = ""
+    b.ask_mb = 0
     pm = env_("SAE_PAGE_MEM")
     if pm != "" {
         v, perr = string.to_long(pm)
-        if perr == "" && v > 0 { b.page_mem = v }
+        if perr == "" && v > 0 {
+            b.page_mem = v
+            b.mem_fixed = 1
+        }
     }
     return b
 }
@@ -17251,6 +17388,7 @@ sae_main(arg1: string, arg2: string, exe: string, ctl: @keep ptr, bus_flag: int,
         // memory (MB): an installed app's page may have more heap than a web
         // page's 32 MB (a spreadsheet of 100,000 cells needs some hundreds),
         // from 32 to 2048; SAE_PAGE_MEM, a test's, still comes first.
+        b.mem_fixed = 1
         if env_("SAE_PAGE_MEM") == "" {
             mb = app_setting_int_(manifest, "memory", 32)
             if mb < 32 { mb = 32 }

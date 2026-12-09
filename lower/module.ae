@@ -141,6 +141,7 @@ struct Lx {
     optional: string // the privileges it uses if granted (", reduced functionality without")
     scopes: string   // scoped seeks, one per line: "privilege\tVERBS\tpattern\n"
     partition: string // its "partition" line's path (".", "..", "../..", "/"), or ""
+    memory: int       // its "memory" line's megabytes, or 0
     hides: ptr       // std.strarr: "hide" names in force, stacked by function
     hide_base: ptr   // per function: hides length at its start
     // modules (README, "Modules")
@@ -1133,12 +1134,45 @@ page_partition_(x: *Lx, j: int, d: string) {
     x.partition = rest
 }
 
+// A "memory" line: the heap the page asks for, in megabytes, past a web
+// page's 32 (33 to 2048). The person grants it to the page's origin, asked
+// once (the kernel keeps the answer); until then, and for an app (whose
+// app.json says), the page has what it would have had.
+//
+//     "memory 512";
+is_memory_(d: string) -> int {
+    if d == "memory" { return 1 }
+    if string.starts_with(d, "memory ") == 1 { return 1 }
+    return 0
+}
+
+page_memory_(x: *Lx, j: int, d: string) {
+    rest = ""
+    if string.length(d) > 7 { rest = string.trim(string.substring(d, 7, string.length(d))) }
+    mb, err = string.to_int(rest)
+    if err != "" || mb < 33 || mb > 2048 || "${mb}" != rest {
+        fail_at_(x, tk_start_(x, j), "\"${d}\": a page asks for 33 to 2048 megabytes, a whole number: \"memory 512\"")
+        return
+    }
+    if x.memory != 0 {
+        fail_at_(x, tk_start_(x, j), "a page asks for memory once; it already said \"memory ${x.memory}\"")
+        return
+    }
+    x.memory = mb
+}
+
 page_seeks_(x: *Lx) {
     j = x.pos
     while tk_kind_(x, j) == T_STR && x.err == "" {
         d = str_inner_(x, j)
         if is_partition_(d) == 1 {
             page_partition_(x, j, d)
+            j = j + 1
+            if tk_is_(x, j, ";") == 1 { j = j + 1 }
+            continue
+        }
+        if is_memory_(d) == 1 {
+            page_memory_(x, j, d)
             j = j + 1
             if tk_is_(x, j, ";") == 1 { j = j + 1 }
             continue
@@ -1242,6 +1276,12 @@ directive_(x: *Lx, i: int, page_top: int) {
         }
         return
     }
+    if is_memory_(d) == 1 {
+        if page_top == 0 {
+            fail_at_(x, tk_start_(x, i), "\"memory\" belongs at the top of a page, among its seeks")
+        }
+        return
+    }
     if string.starts_with(d, "hide ") == 1 {
         ns = names_of_(string.substring(d, 5, string.length(d)))
         parts = string.split(ns, ",")
@@ -1284,6 +1324,10 @@ parse_program_(x: *Lx) {
         }
         if tk_kind_(x, x.pos) == T_STR && is_partition_(str_inner_(x, x.pos)) == 1 {
             fail_at_(x, tk_start_(x, x.pos), "a module cannot claim a partition; the page that imports it does, and the module shares it")
+            return
+        }
+        if tk_kind_(x, x.pos) == T_STR && is_memory_(str_inner_(x, x.pos)) == 1 {
+            fail_at_(x, tk_start_(x, x.pos), "a module cannot ask for memory; the page that imports it does")
             return
         }
     } else {
@@ -2882,6 +2926,7 @@ lx_new_(src: string) -> *Lx {
     x.optional = ","
     x.scopes = ""
     x.partition = ""
+    x.memory = 0
     x.hides = strarr.new()
     x.hide_base = iv_new_()
     x.is_module = 0
@@ -2919,7 +2964,7 @@ lx_free_(x: *Lx) {
 // and, on success, what the unit seeks: the privileges it requires, as
 // ",local-filesystem,"; those it can do without; its scoped seeks, one per
 // line as "privilege\tVERBS\tpattern"; its "partition" path ("" without
-// one); what it imports ("spec\tline\tcol"
+// one); its "memory" megabytes (0 without); what it imports ("spec\tline\tcol"
 // per line); and whether its output is a function expression to call with
 // the loader object.
 struct Lowered {
@@ -2929,6 +2974,7 @@ struct Lowered {
     optional: string
     scopes: string
     partition: string
+    memory: int
     imports: string
     wrapped: int
 }
@@ -2985,6 +3031,7 @@ lower_unit_ts_(src: string, name: string, is_module: int, seeks: string, ts_only
     l.optional = ""
     l.scopes = ""
     l.partition = ""
+    l.memory = 0
     l.imports = ""
     l.wrapped = 0
     if x.err == "" {
@@ -2993,6 +3040,7 @@ lower_unit_ts_(src: string, name: string, is_module: int, seeks: string, ts_only
         l.optional = string.copy(x.optional)
         l.scopes = string.copy(x.scopes)
         l.partition = string.copy(x.partition)
+        l.memory = x.memory
         l.imports = string.copy(x.imports)
         l.wrapped = x.wrapped
     }

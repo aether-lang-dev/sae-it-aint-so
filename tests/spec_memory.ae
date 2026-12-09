@@ -1,0 +1,51 @@
+// spec_memory.ae — a page's "memory" line (site/memory/big.ts asks for 96
+// MB and needs about 48): until its origin is granted it, the page has a web
+// page's 32 MB and the person is asked, once, in a bar under the address;
+// "Not now" is kept (not asked again, the page as it was), "Allow" is kept
+// and the page loaded again with the heap it asked for. The answers are per
+// origin: 127.0.0.1 and localhost are two. Run with a fresh SAE_STORAGE_DIR:
+//   SAE_STORAGE_DIR=target/spec-memory-storage tests/run_spec.sh spec_memory
+import std.spec
+import std.string
+import std.fs
+import std.os (os_getenv)
+import saedriver as b
+import uidriver
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    // The answers of an earlier run forgotten (they are read at each load).
+    sd = os_getenv("SAE_STORAGE_DIR")
+    if sd != null && string.length(sd) > 0 { _d = fs.delete("${sd}/.memory-grants") }
+    spec.describe(fw, "memory: a page asks for more heap, its origin granted it once") {
+        spec.it("not granted yet: the page has 32 MB and the person is asked; Not now is kept") callback {
+            url = b.test_url("/memory/big.ts")
+            b.navigate(url)
+            b.assert_text("a big page", "the page ran")
+            spec.assert_true(b.wait_for_console("sae: ${url}: asks for 96 MB of memory; asking the person"), "asks")
+            spec.assert_true(b.wait_for_text_starting("This page asks for up to 96 MB of memory (a page has 32). Allow it for ") == 1, "the bar asks")
+            b.assert_no_text("held 48 MB", "at 32 MB it could not hold them")
+            b.click("Not now")
+            spec.assert_true(b.wait_for_console("not granted more memory"), "kept as refused")
+            b.navigate(url)
+            b.assert_text("a big page", "again")
+            spec.assert_true(b.wait_for_console("was not granted it (0 MB)"), "not asked again")
+            b.assert_no_text("Allow it for", "no bar")
+            b.assert_no_text("held 48 MB", "still 32 MB")
+        }
+        spec.it("another origin, allowed: kept, and the page loaded again with the heap it asked for") callback {
+            url = string.string_replace_all(b.test_url("/memory/big.ts"), "127.0.0.1", "localhost")
+            b.navigate(url)
+            spec.assert_true(b.wait_for_text_starting("This page asks for up to 96 MB") == 1, "asked for this origin too")
+            b.click("Allow")
+            spec.assert_true(b.wait_for_console("granted 96 MB of memory"), "kept")
+            spec.assert_true(b.wait_for_text("held 48 MB") == 1, "loaded again, it holds them")
+            spec.assert_true(b.wait_for_console("sae: ${url}: memory 96 MB, granted to "), "logged")
+            b.navigate(url)
+            spec.assert_true(b.wait_for_text("held 48 MB") == 1, "the next load too, not asked")
+            b.assert_no_text("Allow it for", "no bar")
+        }
+    }
+    return spec.run_summary(fw)
+}
