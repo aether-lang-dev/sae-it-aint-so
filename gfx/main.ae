@@ -58,6 +58,7 @@ struct Scene {
     w: int
     h: int
     b: ptr           // *Batch
+    opaque: int      // 1 when the last batch's clear alpha is 1: its picture is shown opaque
 }
 
 struct Helper {
@@ -102,6 +103,19 @@ picture(h: *Helper, s: *Scene) -> string {
     batch.batch_draw(s.b as *Batch)
     px = batch.batch_pixels(s.b as *Batch)
     if px == null { return say(h, "err ${s.id} the picture could not be read back") }
+    // A canvas of three.js's own (alpha: false, a clear alpha of 1) is
+    // opaque, whatever its draws blended over what was there; ae3d's
+    // blending (SRC_ALPHA) leaves the alpha channel at the blended draw's
+    // alpha, which the page's view would then show through. A clear alpha
+    // below 1 is the page's alpha: true, kept as it is.
+    if s.opaque == 1 {
+        k = 0
+        n = s.w * s.h
+        while k < n {
+            _o = mem.set_u32_le(px, k * 4, mem.get_u32_le(px, k * 4) | 4278190080)
+            k = k + 1
+        }
+    }
     ms = now_ms() - t0
     body = bytes.string_from_ptr(px, s.w * s.h * 4)
     return say(h, string.concat("pixels ${s.id} ${batch.batch_frame(s.b as *Batch)} ${s.w} ${s.h} ${ms}\n", body))
@@ -142,6 +156,7 @@ take(h: *Helper, msg: string) -> string {
                 s.w = w
                 s.h = ht
                 s.b = b as ptr
+                s.opaque = 0
                 list.add_raw(h.scenes, s as ptr)
                 out = say(h, "ok ${id}")
             }
@@ -160,6 +175,11 @@ take(h: *Helper, msg: string) -> string {
             // taken, once: its time said, as the helper's one long piece of work.
             if why == "" && batch.batch_environments_made(s.b as *Batch) > made {
                 println("sae-gfx: scene ${id}: an environment made in ${batch.batch_environment_ms(s.b as *Batch)} ms")
+            }
+            if why == "" && string.length(body) >= 160 {
+                // the batch's clear alpha, header word 39 (ae3d.batch's layout)
+                s.opaque = 0
+                if mem.get_u32_le(string.bytes(body) as ptr, 39 * 4) == 1065353216 { s.opaque = 1 }
             }
             if why != "" {
                 out = say(h, "err ${id} submit: ${why}")
