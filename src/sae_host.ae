@@ -7476,7 +7476,7 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 10
+const GFX_VERSION = 11
 const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far (a FogExp2's density, 0)
 const GFX_FOG_EXP2 = 2             // the fog: 0 none, 1 three.js's Fog, 2 its FogExp2 (version 10)
 const GFX_LIGHT_WORDS = 44
@@ -7487,7 +7487,7 @@ const GFX_POINT_MAX = 2
 const GFX_HEMISPHERE_MAX = 1
 const GFX_SLOTS_MAX = 2
 const GFX_SHADOW_SIDE_MAX = 4096   // a shadow map's width and height
-const GFX_DRAW_WORDS = 97
+const GFX_DRAW_WORDS = 101
 const GFX_SETS_MAX = 256           // a page's live instance sets, over all its scenes
 const GFX_INSTANCES_MAX = 131072   // a page's live instances (three.js's InstancedMesh), over all its scenes
 const GFX_INST_MATRICES = 1        // an instance set's parts: its matrices (16 words an instance),
@@ -7510,6 +7510,8 @@ const GFX_PIXELS = 512             // a texture's flag: its RGBA pixels as they 
 const GFX_PIXEL_WORDS = 2          //   its width and height first, then width * height * 4 bytes
 const GFX_PIXELS_SIDE_MAX = 8192   // a texture of pixels' width and height (ae3d's MAX_TEXTURE_SIDE)
 const GFX_DRAW_ENV = 86            // a draw's own environment's words (three.js's material.envMap): GFX_ENV_SCENE_WORDS of them
+const GFX_DRAW_ENVMAP = 97         // version 11: a Lambert's or Phong's own envMap, its mapping (0 none, 1 CubeReflectionMapping,
+                                   //   2 CubeRefractionMapping), combine (0 Multiply, 1 Mix, 2 Add), reflectivity, refractionRatio
 const GFX_MAPS_AT = 48             // a draw's words for its normal, roughness, metalness, occlusion and emissive maps
 const GFX_MATERIALS = 6            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
                                    //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial), 6: its MeshPhongMaterial
@@ -8009,15 +8011,25 @@ gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
         }
         q = q + 1
     }
-    // Its own environment (three.js's material.envMap, a PMREM): the
-    // standard material's alone; which one it names is checked with the
-    // batch's draws.
-    if gfx_w_(b, d + GFX_DRAW_ENV) != 0 && !standard { return "${what} has an environment of its own, which only the standard material takes" }
+    // Its own environment (three.js's material.envMap): the standard
+    // material's, a PMREM; or (version 11) a Lambert's or Phong's, a plain
+    // cube of a cube texture, with its mapping, combine, reflectivity and
+    // refraction ratio. Which one it names is checked with the batch's draws.
+    mapping = gfx_w_(b, d + GFX_DRAW_ENVMAP)
+    if mapping > 2 { return "${what}'s envMap mapping ${mapping} is not one there is" }
+    if gfx_w_(b, d + GFX_DRAW_ENVMAP + 1) > 2 { return "${what}'s envMap combine ${gfx_w_(b, d + GFX_DRAW_ENVMAP + 1)} is not one there is" }
+    if mapping != 0 {
+        if material != 4 && material != 6 { return "${what} has an envMap mapping, which only the Lambert and Phong materials take" }
+        if gfx_w_(b, d + GFX_DRAW_ENV) == 0 { return "${what} has an envMap mapping and no environment of its own" }
+    } else if gfx_w_(b, d + GFX_DRAW_ENV) != 0 && !standard {
+        return "${what} has an environment of its own and no envMap mapping, which only the standard material takes"
+    }
     q = GFX_DRAW_ENV + 1
-    while q < GFX_DRAW_WORDS {
+    while q < GFX_DRAW_ENVMAP {
         if !gfx_number_(b, d + q) { return "${what}'s environment's intensity or rotation is not a number" }
         q = q + 1
     }
+    if !gfx_number_(b, d + GFX_DRAW_ENVMAP + 2) || !gfx_number_(b, d + GFX_DRAW_ENVMAP + 3) { return "${what}'s reflectivity or refraction ratio is not a number" }
     iset = gfx_w_(b, d + 46)
     drawn = gfx_w_(b, d + 47)
     if iset == 0 {
@@ -8470,7 +8482,9 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         if oid != 0 {
             okind = gfx_env_kind_(s, b, esent_at, esent, efreed_at, efreed, oid)
             if okind < 0 { return "gfx.submit: draw ${k}'s environment ${oid} is not one the scene has" }
-            if okind == GFX_ENV_CUBE { return "gfx.submit: draw ${k}'s environment ${oid} is a plain cube, not a PMREM" }
+            omapping = gfx_w_(b, at + k * GFX_DRAW_WORDS + GFX_DRAW_ENVMAP)
+            if omapping == 0 && okind == GFX_ENV_CUBE { return "gfx.submit: draw ${k}'s environment ${oid} is a plain cube, not a PMREM" }
+            if omapping != 0 && okind != GFX_ENV_CUBE { return "gfx.submit: draw ${k}'s environment ${oid} is a PMREM, not the plain cube its envMap mapping reads" }
         }
         k = k + 1
     }

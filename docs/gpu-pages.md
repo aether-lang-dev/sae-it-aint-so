@@ -7,7 +7,12 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 10, on ae3d main since aether-lang-dev/ae3d#1229: three.js's
+`ae3d.batch` layout (version 11, aether-lang-dev/ae3d#1397: a
+MeshLambertMaterial's or MeshPhongMaterial's own envMap, a cube texture
+read as it is, reflected or refracted and mixed into the material's light
+by its combine and reflectivity as three.js's envmap_fragment does, the
+draw naming a plain cube of it, its draws grown to 101 words; version 10,
+on ae3d main since aether-lang-dev/ae3d#1229: three.js's
 FogExp2, and textures of RGBA pixels sent as they are, a DataTexture's and
 a CanvasTexture's whose canvas the page draws itself (three.js's AeCanvas);
 version 9, on ae3d main since aether-lang-dev/ae3d#1227: three.js's cube
@@ -65,7 +70,8 @@ and the sky), the point light example, the dynamic instancing example
 (10,000 boxes, their matrices sent every frame, lit by the example's
 RoomEnvironment) and the glTF loader example (the Damaged Helmet's five
 maps under an Ultra HDR environment and background, ACES Filmic, damped
-OrbitControls), each in `sae-port/`. Still open: containment of the helper (a
+OrbitControls) and the cube map example (three Lambert heads reflecting
+and refracting a cube texture), each in `sae-port/`. Still open: containment of the helper (a
 process sandbox that can hold a GL driver), Vulkan or Metal, and whether the
 builder API is wanted beside the batch.
 
