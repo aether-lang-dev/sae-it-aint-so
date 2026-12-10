@@ -8,7 +8,7 @@
 # ae3d needs ae3d.batch at version 13 (three.js's MeshPhysicalMaterial: its
 # clearcoat, sheen and specular, their maps in four slots a draw; cubes of
 # pixels, of half floats, read without mipmaps, as HDRCubeTextureLoader makes
-# one; aether-lang-dev/ae3d#1418, ae3d branch feat/batch-physical until it merges; version 12, a
+# one; aether-lang-dev/ae3d#1418, on ae3d main; version 12, a
 # displacement map on the standard,
 # Lambert and Phong materials, an orthographic camera's view direction, a texture's anisotropy,
 # three point lights, was aether-lang-dev/ae3d#1411; version 11, a Lambert's or

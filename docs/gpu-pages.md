@@ -7,8 +7,7 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 13, aether-lang-dev/ae3d#1418, ae3d branch
-feat/batch-physical until it merges: three.js's MeshPhysicalMaterial,
+`ae3d.batch` layout (version 13, aether-lang-dev/ae3d#1418, on ae3d main: three.js's MeshPhysicalMaterial,
 material 7, its clearcoat (its map, roughness map and normal map), sheen
 (colour and roughness maps) and specular (ior, intensity, colour and their
 maps) drawn as three.js's meshphysical.glsl.js draws them, its maps in four
