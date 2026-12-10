@@ -7,8 +7,7 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 12, aether-lang-dev/ae3d PR
-feat/batch-displacement: a displacement map on the standard, Lambert and
+`ae3d.batch` layout (version 12, aether-lang-dev/ae3d#1411, on ae3d main: a displacement map on the standard, Lambert and
 Phong materials, each vertex moved along its normal by it as three.js's
 displacementmap_vertex moves it, its shadow too, its draws grown to 110
 words; an orthographic camera's view direction, (0, 0, 1), as three.js's

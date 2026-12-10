@@ -7,8 +7,7 @@
 #
 # ae3d needs ae3d.batch at version 12 (a displacement map on the standard,
 # Lambert and Phong materials, an orthographic camera's view direction, a texture's anisotropy,
-# three point lights, aether-lang-dev/ae3d PR feat/batch-displacement, branch
-# feat/batch-displacement until it merges; version 11, a Lambert's or
+# three point lights, aether-lang-dev/ae3d#1411, on ae3d main; version 11, a Lambert's or
 # Phong's own envMap, a cube texture reflected or refracted and mixed in by
 # its combine, was aether-lang-dev/ae3d#1397; version 10, three.js's FogExp2, and textures of
 # pixels sent as they are: a DataTexture's, a CanvasTexture's, was aether-lang-dev/ae3d
