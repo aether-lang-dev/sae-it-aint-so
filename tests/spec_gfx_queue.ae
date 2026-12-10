@@ -22,16 +22,19 @@ extern close(fd: int) -> int
 const MAGIC = 826426689
 const WORDS_MAX = 1048576
 
-// A batch of ae3d.batch's layout (version 12) with only the sections the
+// A batch of ae3d.batch's layout (version 13) with only the sections the
 // queue reads filled in, each entry from a spec of space-separated words:
 //   textures "id ..." (or "id:512", a texture of pixels, version 10: its
 //   width and height, 1 by 2, before its eight bytes), meshes "id ...",
 //   sets "id:count:parts ...",
-//   envs "id ..." (or "id:1", one draw in its scene, version 12's 110
+//   envs "id ..." (or "id:1", one draw in its scene, version 13's 166
 //   words, its words 97 to 100 a Lambert's envMap words: mapping 1,
-//   combine 0, reflectivity 1, ratio 0.98, its last nine no displacement
-//   map; or "id:2", the same with a displacement map, texture 5, its uv
-//   rows the identity's, scale 1, bias 0), frees "t:id m:id i:id e:id ..."
+//   combine 0, reflectivity 1, ratio 0.98, its words 101 to 109 no
+//   displacement map, its last 56 no physical words; or "id:2", the same
+//   with a displacement map, texture 5, its uv rows the identity's, scale
+//   1, bias 0; or "id:3", the same with physical words, texture 5 in its
+//   first slot, the identity's uv rows, clearcoat 1, ior 1.5, specular
+//   intensity and colour 1), frees "t:id m:id i:id e:id ..."
 // Its view, lights, background and draws are empty (the queue does not
 // read them). Returns (data, bytes); free(data) after.
 struct B {
@@ -108,7 +111,7 @@ batch_(frame: int, textures: string, meshes: string, sets: string, envs: string,
     b.p = calloc(WORDS_MAX, 4)
     b.at = 0
     w_(b, MAGIC as long)
-    w_(b, 12)
+    w_(b, 13)
     w_(b, 0)                  // words, below
     w_(b, frame as long)
     zeros_(b, 44)
@@ -173,7 +176,7 @@ batch_(frame: int, textures: string, meshes: string, sets: string, envs: string,
         w_(b, 64)             // side
         zeros_(b, 11)         // sigma .. kind
         w_(b, 0)              // lights
-        if tflags_(envs, k) == 1 || tflags_(envs, k) == 2 {
+        if tflags_(envs, k) >= 1 && tflags_(envs, k) <= 3 {
             w_(b, 1)          // one draw: 97 words, then the envMap's four
             zeros_(b, 97)
             w_(b, 1)
@@ -190,6 +193,23 @@ batch_(frame: int, textures: string, meshes: string, sets: string, envs: string,
                 w_(b, 0)
             } else {
                 zeros_(b, 9)
+            }
+            if tflags_(envs, k) == 3 {
+                w_(b, 5)      // the physical words (version 13): slot 1 texture 5
+                w_(b, 1065353216)
+                zeros_(b, 3)
+                w_(b, 1065353216)
+                zeros_(b, 22)  // its uv rows' last, slots 2 to 4
+                w_(b, 1065353216) // clearcoat 1 (word 28)
+                zeros_(b, 12)
+                w_(b, 1069547520) // ior 1.5 (word 41)
+                w_(b, 1065353216) // specular intensity 1, colour 1
+                w_(b, 1065353216)
+                w_(b, 1065353216)
+                w_(b, 1065353216)
+                zeros_(b, 10)
+            } else {
+                zeros_(b, 56)
             }
         } else {
             w_(b, 0)          // draws
@@ -279,7 +299,17 @@ main() {
             free(n2)
             free(n3)
         }
-        spec.it("an environment's draw with a displacement map (version 12): walked past at 110 words each") callback {
+        spec.it("an environment's draw by the physical material (version 13): walked past at 166 words each") callback {
+            o, _on = batch_(1, "", "1", "", "9:3", "")
+            n, _nn = batch_(2, "", "1", "", "9:3", "")
+            spec.assert_eq(redundant_(o, n), 1, "environment 9 and its draw sent again; nothing freed after its draw's physical words")
+            n2, _n2 = batch_(2, "", "1", "", "", "")
+            spec.assert_eq(redundant_(o, n2), 0, "environment 9 not sent again")
+            free(o)
+            free(n)
+            free(n2)
+        }
+        spec.it("an environment's draw with a displacement map (version 12's words): walked past at 166 words each") callback {
             o, _on = batch_(1, "", "1", "", "9:2", "")
             n, _nn = batch_(2, "", "1", "", "9:2", "")
             spec.assert_eq(redundant_(o, n), 1, "environment 9 and its draw sent again; nothing freed after its draw's displacement words")
@@ -289,7 +319,7 @@ main() {
             free(n)
             free(n2)
         }
-        spec.it("an environment's draws (version 11's words): walked past at 110 words each") callback {
+        spec.it("an environment's draws (version 11's words): walked past at 166 words each") callback {
             o, _on = batch_(1, "", "1", "", "9:1", "")
             n, _nn = batch_(2, "", "1", "", "9:1", "")
             spec.assert_eq(redundant_(o, n), 1, "environment 9 and its draw sent again; nothing freed after its draw's envMap words")

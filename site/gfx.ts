@@ -38,17 +38,22 @@ text("gfx");
 // Lambert's or Phong's own envMap, `own` a plain cube), `combine` and
 // `reflectivity`; version 12: `displace` each draw's displacement map (a
 // texture's id) at `dscale`, `pointLights` point lights more (lit), and
-// with `plain` a lit draw not asking for the mesh's colours.
+// with `plain` a lit draw not asking for the mesh's colours; version 13:
+// `phys` the physical material's words (material 7: its ior 1.5 and
+// specular 1 unless set), each [word, value] of the 56 (floats; `physU`
+// the same as words), and with `textureFlags` 256 + 512 a cube of pixels
+// (`texture` its six faces' bytes, `pixels` a face's size).
 type Opts = { id?: number; magic?: number; lit?: boolean; coloured?: boolean; texture?: Uint8Array; map?: number; lines?: boolean; material?: number;
   instances?: number; parts?: number; drawn?: number; set?: number;
   envs?: number[]; side?: number; envFlags?: number; envFreed?: number[]; env?: number;
   envSource?: number; envKind?: number; back?: number; blur?: number; textureFlags?: number; normalMap?: number; tone?: number;
   points?: boolean; attrs?: number; flags?: number; own?: number; pixels?: number[]; fog?: number; density?: number;
-  mapping?: number; combine?: number; reflectivity?: number; displace?: number; dscale?: number; pointLights?: number; plain?: boolean };
+  mapping?: number; combine?: number; reflectivity?: number; displace?: number; dscale?: number; pointLights?: number; plain?: boolean;
+  phys?: [number, number][]; physU?: [number, number][] };
 function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): Uint8Array {
   const { id = 1, magic = 0x31424541, lit = false, coloured = lit, texture, map = 0 } = o;
   const v = 8, ix = 36, points = lit ? o.pointLights ?? 0 : 0, lights = lit ? 2 + points : 0;
-  const tflags = o.textureFlags ?? 1, gain = (tflags & 16) !== 0, cube = (tflags & 256) !== 0, pixels = (tflags & 512) !== 0;
+  const tflags = o.textureFlags ?? 1, gain = (tflags & 16) !== 0, pixels = (tflags & 512) !== 0, cube = (tflags & 256) !== 0 && !pixels;
   const tbytes = texture ? (cube ? texture.length * 6 : texture.length) : 0;
   const tw = texture ? 3 + (gain ? 11 : 0) + (cube ? 12 : 0) + (pixels ? 2 : 0) + ((tbytes + 3) >> 2) : 0;
   const lineMesh = o.lines ?? false, lv = 2, lix = 2;
@@ -58,11 +63,11 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
   const setWords = n ? 3 + (parts & 1 ? n * 16 : 0) + (parts & 2 ? n * 3 : 0) : 0;
   const envs = o.envs ?? [], envFreed = o.envFreed ?? [];
   const envSource = o.envSource ?? 0;
-  const envWords = 1 + envs.length * (13 + 1 + 1 + (envSource ? 0 : 110)) + 1 + envFreed.length + 11 + 13;
-  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + envWords + draws * 110;
+  const envWords = 1 + envs.length * (13 + 1 + 1 + (envSource ? 0 : 166)) + 1 + envFreed.length + 11 + 13;
+  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + envWords + draws * 166;
   const buf = new ArrayBuffer(words * 4);
   const u = new Uint32Array(buf), f = new Float32Array(buf);
-  u[0] = magic; u[1] = 12; u[2] = words; u[3] = frame;
+  u[0] = magic; u[1] = 13; u[2] = words; u[3] = frame;
   for (let i = 0; i < 4; i++) { f[4 + i * 5] = 1; f[20 + i * 5] = 1; }   // view and lens: identity
   f[39] = 1;
   u[40] = o.tone ?? 0; f[41] = 1; f[46] = 1; f[47] = 2;   // the tone mapping (none), exposure 1; no fog
@@ -145,7 +150,7 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     f[at + 20] = 2; f[at + 21] = 2; f[at + 22] = 2;      // its light, over 1
     f[at + 29] = 1; f[at + 33] = 1; f[at + 39] = 1; f[at + 43] = 1;
     noMaps(f, at);
-    at += 110;
+    at += 166;
   }
   u[at++] = envFreed.length;
   for (const e of envFreed) u[at++] = e;
@@ -166,7 +171,10 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     u[at + 86] = o.own ?? 0;
     u[at + 97] = o.mapping ?? 0; u[at + 98] = o.combine ?? 0; f[at + 99] = o.reflectivity ?? 1;
     u[at + 101] = o.displace ?? 0; f[at + 108] = o.dscale ?? 1;
-    at += 110;
+    if (u[at + 1] === 7) { f[at + 151] = 1.5; f[at + 152] = 1; f[at + 153] = 1; f[at + 154] = 1; f[at + 155] = 1; }   // ior 1.5, specular 1
+    for (const [k, x] of o.phys ?? []) f[at + 110 + k] = x;
+    for (const [k, x] of o.physU ?? []) u[at + 110 + k] = x;
+    at += 166;
   }
   return new Uint8Array(buf);
 }
@@ -177,7 +185,8 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
 // environment of its own, intensity 1, no turn; version 11's (97 to 100):
 // no envMap mapping, multiply, reflectivity 1, refraction ratio 0.98; and
 // version 12's (101 to 109): no displacement map, its uv matrix the
-// identity, scale 1, bias 0.
+// identity, scale 1, bias 0; version 13's (110 to 165) 0, a draw not by the
+// physical material.
 function noMaps(f: Float32Array, at: number) {
   for (const m of [48, 57, 64, 71, 79]) { f[at + m + 1] = 1; f[at + m + 5] = 1; }
   f[at + 55] = 1; f[at + 56] = 1; f[at + 78] = 1;
@@ -224,7 +233,7 @@ refused("the sky asking for its mesh's colours", () => {
   const b = batch(3, true, 1, { lit: true, material: 5 });
   gfx.submit(scene, b);
 });
-refused("a material past the Phong", () => gfx.submit(scene, batch(3, true, 1, { material: 7 })));
+refused("a material past the physical", () => gfx.submit(scene, batch(3, true, 1, { material: 8 })));
 // A texture (the helper decodes it; these bytes are a 1 by 1 GIF), and
 // the refusals a map earns.
 const gif = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 255, 255, 255, 0, 0, 0, 44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 68, 1, 0, 59]);
@@ -306,7 +315,7 @@ print(`gfx a cube texture's environment, a draw's own ${line(gfx.stats(cubed))},
 refused("a Lambert draw's own environment", () => gfx.submit(cubed, batch(2, false, 1, { material: 4, own: 1 })));
 refused("a draw's own environment a plain cube", () => gfx.submit(cubed, batch(2, false, 1, { material: 2, texture: gif, textureFlags: 257, envs: [3], envSource: 5, envKind: 1, own: 3 })));
 refused("a map of a cube texture", () => gfx.submit(cubed, batch(2, false, 1, { map: 5 })));
-refused("a cube texture read without mipmaps", () => gfx.submit(cubed, batch(2, false, 1, { texture: gif, textureFlags: 259 })));
+refused("a cube texture magnified to the nearest texel", () => gfx.submit(cubed, batch(2, false, 1, { texture: gif, textureFlags: 261 })));
 print(`gfx version 9, after the refusals ${line(gfx.stats(cubed))}, ${envs(gfx.stats(cubed))}`);
 gfx.free(cubed);
 // Version 10: a texture of pixels (three.js's DataTexture, a CanvasTexture's
@@ -348,6 +357,29 @@ refused("an anisotropy of 17", () => gfx.submit(displaced, batch(2, false, 1, { 
 refused("a fourth point light", () => gfx.submit(displaced, batch(2, false, 1, { lit: true, coloured: false, plain: true, pointLights: 4 })));
 print(`gfx version 12, after the refusals ${line(gfx.stats(displaced))}`);
 gfx.free(displaced);
+// Version 13: the physical material (a clearcoat of 1 with its map, texture
+// 5, in slot 1; a sheen), and a cube of half floats (one texel a face, read
+// without mipmaps) as a plain cube and the background; and the refusals.
+const coated = gfx.scene(64, 64);
+const slot1: [number, number][] = [[0, 5]];
+gfx.submit(coated, batch(1, true, 1, { lit: true, coloured: false, plain: true, material: 7, texture: gif, physU: [...slot1, [30, 1]],
+  phys: [[1, 1], [5, 1], [28, 1], [29, 0.1], [35, 0.5], [36, 0.5], [37, 0.5], [38, 0.8]] }));
+print(`gfx a clearcoat and a sheen ${line(gfx.stats(coated))}`);
+const halves = new Uint8Array(48);
+for (let k = 0; k < 24; k++) { halves[k * 2] = 0; halves[k * 2 + 1] = 0x3c; }   // 1.0 each
+const hdr = gfx.scene(64, 64);
+gfx.submit(hdr, batch(1, true, 1, { texture: halves, textureFlags: 256 + 512 + 32 + 2, pixels: [1, 1], envs: [3], envSource: 5, envKind: 1, side: 16, back: 3 }));
+print(`gfx a cube of half floats ${line(gfx.stats(hdr))}, ${envs(gfx.stats(hdr))}`);
+gfx.free(hdr);
+refused("a transmission", () => gfx.submit(coated, batch(2, false, 1, { lit: true, coloured: false, plain: true, material: 7, phys: [[48, 0.5]] })));
+refused("a clearcoat map in an empty slot", () => gfx.submit(coated, batch(2, false, 1, { lit: true, coloured: false, plain: true, material: 7, physU: [[30, 2]] })));
+refused("an ior of 2.5", () => gfx.submit(coated, batch(2, false, 1, { lit: true, coloured: false, plain: true, material: 7, phys: [[41, 2.5]] })));
+refused("a clearcoat on the standard material", () => gfx.submit(coated, batch(2, false, 1, { lit: true, coloured: false, plain: true, material: 2, phys: [[28, 1]] })));
+refused("a slot's texture it has not", () => gfx.submit(coated, batch(2, false, 1, { lit: true, coloured: false, plain: true, material: 7, physU: [[0, 6]] })));
+refused("pixels of half floats, not a cube", () => gfx.submit(coated, batch(2, false, 1, { texture: halves.subarray(0, 8), textureFlags: 512 + 32, pixels: [1, 1] })));
+refused("a cube of pixels not square", () => gfx.submit(coated, batch(2, false, 1, { texture: halves, textureFlags: 256 + 512 + 32, pixels: [2, 1] })));
+print(`gfx version 13, after the refusals ${line(gfx.stats(coated))}`);
+gfx.free(coated);
 print(`gfx after the refusals ${line(gfx.stats(scene))}`);
 const textured = gfx.scene(64, 64);
 gfx.submit(textured, batch(1, true, 1, { texture: gif, map: 5 }));

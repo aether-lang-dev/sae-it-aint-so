@@ -7476,7 +7476,7 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 12
+const GFX_VERSION = 13
 const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far (a FogExp2's density, 0)
 const GFX_FOG_EXP2 = 2             // the fog: 0 none, 1 three.js's Fog, 2 its FogExp2 (version 10)
 const GFX_LIGHT_WORDS = 44
@@ -7487,7 +7487,7 @@ const GFX_POINT_MAX = 3
 const GFX_HEMISPHERE_MAX = 1
 const GFX_SLOTS_MAX = 2
 const GFX_SHADOW_SIDE_MAX = 4096   // a shadow map's width and height
-const GFX_DRAW_WORDS = 110
+const GFX_DRAW_WORDS = 166
 const GFX_SETS_MAX = 256           // a page's live instance sets, over all its scenes
 const GFX_INSTANCES_MAX = 131072   // a page's live instances (three.js's InstancedMesh), over all its scenes
 const GFX_INST_MATRICES = 1        // an instance set's parts: its matrices (16 words an instance),
@@ -7513,17 +7513,23 @@ const GFX_DRAW_ENV = 86            // a draw's own environment's words (three.js
 const GFX_DRAW_ENVMAP = 97         // version 11: a Lambert's or Phong's own envMap, its mapping (0 none, 1 CubeReflectionMapping,
                                    //   2 CubeRefractionMapping), combine (0 Multiply, 1 Mix, 2 Add), reflectivity, refractionRatio
 const GFX_DRAW_DISPLACE = 101      // version 12: a displacement map, its texture's id, its uv rows[6], scale, bias
+const GFX_DRAW_PHYSICAL = 110      // version 13: the physical material's words (three.js's MeshPhysicalMaterial): four
+const GFX_PHYSICAL_WORDS = 56      //   slots (a texture's id, its uv rows[6]), the clearcoat's, sheen's and specular's
+const GFX_PHYSICAL_SLOTS = 4       //   numbers and their maps' slots, and the transmission's (0: not drawn yet)
+const GFX_SLOT_WORDS = 7
 const GFX_MAPS_AT = 48             // a draw's words for its normal, roughness, metalness, occlusion and emissive maps
-const GFX_MATERIALS = 6            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
-                                   //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial), 6: its MeshPhongMaterial
+const GFX_MATERIALS = 7            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
+                                   //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial), 6: its MeshPhongMaterial,
+                                   //   7 (version 13): its MeshPhysicalMaterial
 const GFX_SKY = 5
 const GFX_BASIC = 3
 const GFX_NORMAL = 1
 const GFX_TEXTURES_MAX = 64        // a scene's live textures
 const GFX_TEXTURE_FLAGS = 1023     // a texture's flags: 1 its colours are sRGB, 2 read without mipmaps, 4 magnified to the nearest texel,
                                    //   8 read flipped (flipY false), 16 an Ultra HDR image, 32 kept as half floats (with 16),
-                                   //   64, 128 held at its edges across, up, 256 a cube texture (with no other but 1),
-                                   //   512 pixels (not with 16, 32 or 256); bits 16 to 20 (version 12): its
+                                   //   64, 128 held at its edges across, up, 256 a cube texture (with no other but 1 and 2),
+                                   //   512 pixels (not with 16; with 256, version 13, a cube of pixels, of half floats
+                                   //   with 32); bits 16 to 20 (version 12): its
                                    //   anisotropy, three.js's texture.anisotropy, at most GFX_ANISOTROPY_MAX
 const GFX_ANISOTROPY_SHIFT = 16
 const GFX_ANISOTROPY_MAX = 16
@@ -7853,6 +7859,72 @@ gfx_map_refusal_(s: *GfxScene, b: ptr, m: int, takes: bool, coloured: bool, mid:
     return ""
 }
 
+// A draw's physical words (version 13, at `at`): all 0 unless its material
+// is the physical (`physical`); for the physical, each slot's texture one
+// the scene has, 2D (as gfx_map_refusal_ holds a map), its uv rows
+// numbers; each map naming a slot with a texture (1 to 4) or none (0); the
+// clearcoat, its roughness, the sheen's roughness and the specular
+// intensity 0 to 1, the sheen's and specular colours at least 0, the ior 1
+// to 2.333 (three.js's range); and the transmission's words 0 (ae3d does
+// not draw one yet).
+gfx_physical_refusal_(s: *GfxScene, b: ptr, at: int, physical: bool, coloured: bool, mid: long, what: string) -> string {
+    hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
+    if !physical {
+        q = 0
+        while q < GFX_PHYSICAL_WORDS {
+            if gfx_w_(b, at + q) != 0 { return "${what} has physical words, which only the physical material takes" }
+            q = q + 1
+        }
+        return ""
+    }
+    k = 0
+    while k < GFX_PHYSICAL_SLOTS {
+        sl = at + k * GFX_SLOT_WORDS
+        why = gfx_map_refusal_(s, b, sl, true, coloured, mid, "a physical map", what)
+        if why != "" { return why }
+        q = 1
+        while q < GFX_SLOT_WORDS {
+            if !gfx_number_(b, sl + q) { return "${what}'s physical slot ${k + 1}'s uv rows are not numbers" }
+            q = q + 1
+        }
+        k = k + 1
+    }
+    maps = [30, 31, 32, 39, 40, 46, 47, 49, 51]
+    k = 0
+    while k < 9 {
+        slot = gfx_w_(b, at + maps[k])
+        if slot > (GFX_PHYSICAL_SLOTS as long) { return "${what}'s physical map at word ${maps[k]} names slot ${slot}, not 0 to ${GFX_PHYSICAL_SLOTS}" }
+        if slot > 0 && gfx_w_(b, at + ((slot as int) - 1) * GFX_SLOT_WORDS) == 0 { return "${what}'s physical map at word ${maps[k]} names slot ${slot}, which has no texture" }
+        k = k + 1
+    }
+    floats = [28, 29, 33, 34, 35, 36, 37, 38, 41, 42, 43, 44, 45]
+    k = 0
+    while k < 13 {
+        if !gfx_number_(b, at + floats[k]) { return "${what}'s physical word ${floats[k]} is not a number" }
+        k = k + 1
+    }
+    unit = [28, 29, 38, 42]
+    k = 0
+    while k < 4 {
+        v = mem.get_float32(b, (at + unit[k]) * 4)
+        if !(v >= 0.0 && v <= 1.0) { return "${what}'s physical word ${unit[k]} (${v}) is not 0 to 1" }
+        k = k + 1
+    }
+    k = 35
+    while k < 46 {
+        if (k < 38 || k > 42) && mem.get_float32(b, (at + k) * 4) < 0.0 { return "${what}'s sheen or specular colour is under 0" }
+        k = k + 1
+    }
+    ior = mem.get_float32(b, (at + 41) * 4)
+    if !(ior >= 1.0 && ior <= 2.333) { return "${what}'s ior ${ior} is not 1 to 2.333" }
+    q = 48
+    while q < GFX_PHYSICAL_WORDS {
+        if gfx_w_(b, at + q) != 0 { return "${what} has transmission words, which ae3d.batch does not draw yet" }
+        q = q + 1
+    }
+    return ""
+}
+
 // Whether the float at word `i` is a number (not NaN, not over 1e30 either way).
 gfx_number_(b: ptr, i: int) -> bool {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
@@ -7998,8 +8070,8 @@ gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
     // none on a coloured mesh; the normal scale, occlusion intensity and
     // the maps' uv rows numbers.
     plain = material != (GFX_NORMAL as long) && material != (GFX_SKY as long)
-    lit = material == 2 || material == 4 || material == 6
-    standard = material == 2
+    lit = material == 2 || material == 4 || material == 6 || material == 7
+    standard = material == 2 || material == 7
     mwhy = gfx_map_refusal_(s, b, d + 28, plain, coloured, id, "a map", what)
     if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + 38, plain, coloured, id, "an alpha map", what) }
     if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT, lit, coloured, id, "a normal map", what) }
@@ -8008,10 +8080,11 @@ gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
     if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT + 23, lit, coloured, id, "an occlusion map", what) }
     if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT + 31, lit, coloured, id, "an emissive map", what) }
     if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_DRAW_DISPLACE, lit, coloured, id, "a displacement map", what) }
+    if mwhy == "" { mwhy = gfx_physical_refusal_(s, b, d + GFX_DRAW_PHYSICAL, material == 7, coloured, id, what) }
     if mwhy != "" { return mwhy }
     // The displacement map's uv rows, scale and bias (version 12) numbers.
     q = GFX_DRAW_DISPLACE + 1
-    while q < GFX_DRAW_WORDS {
+    while q < GFX_DRAW_PHYSICAL {
         if !gfx_number_(b, d + q) { return "${what}'s displacement map's uv rows, scale or bias are not numbers" }
         q = q + 1
     }
@@ -8108,10 +8181,11 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         if tf > (GFX_TEXTURE_FLAGS as long) { return "gfx.submit: texture ${tid}'s flags ${tf}" }
         thead = 3 as long
         if (tf & (GFX_GAIN_MAP as long)) != 0 { thead = (3 + GFX_GAIN_WORDS) as long }
-        if (tf & (GFX_CUBE_TEXTURE as long)) != 0 {
+        if (tf & (GFX_CUBE_TEXTURE as long)) != 0 && (tf & (GFX_PIXELS as long)) == 0 {
             // A cube texture (three.js's CubeTexture): six image files
-            // inside its bytes, its colours sRGB or not, nothing else.
-            if (tf & ((GFX_TEXTURE_FLAGS - GFX_CUBE_TEXTURE - 1) as long)) != 0 { return "gfx.submit: texture ${tid} is a cube texture with flags ${tf}; a cube texture's are its sRGB alone" }
+            // inside its bytes, its colours sRGB or not, read without
+            // mipmaps or not (version 13), nothing else.
+            if (tf & ((GFX_TEXTURE_FLAGS - GFX_CUBE_TEXTURE - 3) as long)) != 0 { return "gfx.submit: texture ${tid} is a cube texture with flags ${tf}; a cube texture's are its sRGB and its mipmaps off alone" }
             thead = (3 + GFX_CUBE_WORDS) as long
             if (at as long) + thead > (words as long) { return "gfx.submit: texture ${tid} runs past the end" }
             q = 0
@@ -8125,14 +8199,33 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         if (tf & (GFX_PIXELS as long)) != 0 {
             // Its pixels as they are (three.js's DataTexture of RGBA bytes,
             // a CanvasTexture's pixels): its width and height, four bytes a
-            // pixel; not an Ultra HDR image, half floats or a cube.
-            if (tf & ((GFX_GAIN_MAP + 32 + GFX_CUBE_TEXTURE) as long)) != 0 { return "gfx.submit: texture ${tid} is pixels with flags ${tf}; pixels are not an Ultra HDR image, half floats or a cube" }
+            // pixel; not an Ultra HDR image. Or (version 13) a cube of
+            // pixels (three.js's CubeTexture of DataTextures,
+            // HDRCubeTextureLoader's): six square faces, its colours sRGB,
+            // or half floats (32: eight bytes a pixel, not sRGB), read
+            // without mipmaps or not, nothing else.
+            if (tf & (GFX_GAIN_MAP as long)) != 0 { return "gfx.submit: texture ${tid} is pixels with flags ${tf}; pixels are not an Ultra HDR image" }
+            cube = (tf & (GFX_CUBE_TEXTURE as long)) != 0
+            texel = 4 as long
+            if cube {
+                if (tf & ((GFX_TEXTURE_FLAGS - GFX_CUBE_TEXTURE - GFX_PIXELS - 32 - 3) as long)) != 0 || (tf & 33) == 33 {
+                    return "gfx.submit: texture ${tid} is a cube of pixels with flags ${tf}; a cube's are its sRGB or half floats and its mipmaps off alone"
+                }
+                if (tf & 32) != 0 { texel = 8 as long }
+            } else if (tf & 32) != 0 {
+                return "gfx.submit: texture ${tid} is pixels of half floats, which only a cube of pixels is kept as"
+            }
             thead = (3 + GFX_PIXEL_WORDS) as long
             if (at as long) + thead > (words as long) { return "gfx.submit: texture ${tid} runs past the end" }
             pw = gfx_w_(b, at + 3)
             ph = gfx_w_(b, at + 4)
             if pw < 1 || ph < 1 || pw > (GFX_PIXELS_SIDE_MAX as long) || ph > (GFX_PIXELS_SIDE_MAX as long) { return "gfx.submit: texture ${tid} is ${pw} by ${ph} pixels, not 1 to ${GFX_PIXELS_SIDE_MAX} a side" }
-            if tn != pw * ph * 4 { return "gfx.submit: texture ${tid} is ${pw} by ${ph} pixels in ${tn} bytes, not ${pw * ph * 4}" }
+            faces = 1 as long
+            if cube {
+                if pw != ph || pw > 2048 { return "gfx.submit: texture ${tid} is a cube of ${pw} by ${ph} faces, not square and 2048 a side at most" }
+                faces = 6 as long
+            }
+            if tn != pw * ph * texel * faces { return "gfx.submit: texture ${tid} is ${pw} by ${ph} pixels in ${tn} bytes, not ${pw * ph * texel * faces}" }
         }
         if (at as long) + thead + (tn + 3) / 4 > (words as long) { return "gfx.submit: texture ${tid} runs past the end" }
         if (tf & (GFX_GAIN_MAP as long)) != 0 {
@@ -8154,8 +8247,8 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
             }
             if !(mem.get_float32(b, (at + 9) * 4) > 0.0) { return "gfx.submit: texture ${tid}'s gain map gamma is not over 0" }
             if !(mem.get_float32(b, (at + 13) * 4) > mem.get_float32(b, (at + 12) * 4)) { return "gfx.submit: texture ${tid}'s HDR capacity max is not over its min" }
-        } else if (tf & 32) != 0 {
-            return "gfx.submit: texture ${tid} asks for half floats, which only an Ultra HDR image's light is kept as"
+        } else if (tf & 32) != 0 && (tf & ((GFX_CUBE_TEXTURE + GFX_PIXELS) as long)) != ((GFX_CUBE_TEXTURE + GFX_PIXELS) as long) {
+            return "gfx.submit: texture ${tid} asks for half floats, which only an Ultra HDR image's light and a cube of pixels are kept as"
         }
         j = tsent_at
         q = 0
