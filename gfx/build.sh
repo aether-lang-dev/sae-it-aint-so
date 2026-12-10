@@ -7,7 +7,7 @@
 #
 # ae3d needs ae3d.batch at version 11 (a Lambert's or Phong's own envMap, a
 # cube texture reflected or refracted and mixed in by its combine,
-# aether-lang-dev/ae3d#1397, branch feat/batch-envmap until it merges; version 10, three.js's FogExp2, and textures of
+# aether-lang-dev/ae3d#1397, on ae3d main; version 10, three.js's FogExp2, and textures of
 # pixels sent as they are: a DataTexture's, a CanvasTexture's, was aether-lang-dev/ae3d
 # #1229; version 9, cube textures, environments of one,
 # a draw's own environment, was aether-lang-dev/ae3d#1227;
