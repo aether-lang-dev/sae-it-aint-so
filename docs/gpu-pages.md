@@ -7,7 +7,13 @@ through Aether's `contrib` modules, and 3D scenes through ae3d.
 **Built so far (2026-11-27), shaped by three.js rather than by the builder
 below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 (README "3D scenes"). A page hands over one buffer a frame in ae3d's
-`ae3d.batch` layout (version 11, aether-lang-dev/ae3d#1397: a
+`ae3d.batch` layout (version 12, aether-lang-dev/ae3d PR
+feat/batch-displacement: a displacement map on the standard, Lambert and
+Phong materials, each vertex moved along its normal by it as three.js's
+displacementmap_vertex moves it, its shadow too, its draws grown to 110
+words; an orthographic camera's view direction, (0, 0, 1), as three.js's
+isOrthographic makes it; three point lights; a texture's anisotropy (its flags' bits 16 to 20); version 11, on ae3d main
+since aether-lang-dev/ae3d#1397: a
 MeshLambertMaterial's or MeshPhongMaterial's own envMap, a cube texture
 read as it is, reflected or refracted and mixed into the material's light
 by its combine and reflectivity as three.js's envmap_fragment does, the

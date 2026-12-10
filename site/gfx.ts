@@ -9,7 +9,7 @@ const { text, btn } = ui;
 text("gfx");
 
 // A cube of 8 corners and 12 triangles as mesh `id`, drawn `draws` times,
-// in ae3d.batch's layout (version 11, 32-bit words; with `lines` a line, its
+// in ae3d.batch's layout (version 12, 32-bit words; with `lines` a line, its
 // mesh's indices a pair, drawn by `material`): with `lit`, under an
 // ambient and a directional light, the mesh coloured when `coloured`, its
 // draws three.js's MeshStandardMaterial asking for the mesh's colours; with
@@ -36,16 +36,18 @@ text("gfx");
 // (the bytes `texture`), and `fog` 2 a FogExp2 of `density`; version 11:
 // `mapping` each draw's envMap mapping (1 reflection, 2 refraction: a
 // Lambert's or Phong's own envMap, `own` a plain cube), `combine` and
-// `reflectivity`.
+// `reflectivity`; version 12: `displace` each draw's displacement map (a
+// texture's id) at `dscale`, `pointLights` point lights more (lit), and
+// with `plain` a lit draw not asking for the mesh's colours.
 type Opts = { id?: number; magic?: number; lit?: boolean; coloured?: boolean; texture?: Uint8Array; map?: number; lines?: boolean; material?: number;
   instances?: number; parts?: number; drawn?: number; set?: number;
   envs?: number[]; side?: number; envFlags?: number; envFreed?: number[]; env?: number;
   envSource?: number; envKind?: number; back?: number; blur?: number; textureFlags?: number; normalMap?: number; tone?: number;
   points?: boolean; attrs?: number; flags?: number; own?: number; pixels?: number[]; fog?: number; density?: number;
-  mapping?: number; combine?: number; reflectivity?: number };
+  mapping?: number; combine?: number; reflectivity?: number; displace?: number; dscale?: number; pointLights?: number; plain?: boolean };
 function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): Uint8Array {
   const { id = 1, magic = 0x31424541, lit = false, coloured = lit, texture, map = 0 } = o;
-  const v = 8, ix = 36, lights = lit ? 2 : 0;
+  const v = 8, ix = 36, points = lit ? o.pointLights ?? 0 : 0, lights = lit ? 2 + points : 0;
   const tflags = o.textureFlags ?? 1, gain = (tflags & 16) !== 0, cube = (tflags & 256) !== 0, pixels = (tflags & 512) !== 0;
   const tbytes = texture ? (cube ? texture.length * 6 : texture.length) : 0;
   const tw = texture ? 3 + (gain ? 11 : 0) + (cube ? 12 : 0) + (pixels ? 2 : 0) + ((tbytes + 3) >> 2) : 0;
@@ -56,11 +58,11 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
   const setWords = n ? 3 + (parts & 1 ? n * 16 : 0) + (parts & 2 ? n * 3 : 0) : 0;
   const envs = o.envs ?? [], envFreed = o.envFreed ?? [];
   const envSource = o.envSource ?? 0;
-  const envWords = 1 + envs.length * (13 + 1 + 1 + (envSource ? 0 : 101)) + 1 + envFreed.length + 11 + 13;
-  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + envWords + draws * 101;
+  const envWords = 1 + envs.length * (13 + 1 + 1 + (envSource ? 0 : 110)) + 1 + envFreed.length + 11 + 13;
+  const words = 48 + 1 + lights * 44 + 1 + tw + 1 + 1 + (withMesh ? meshWords : 0) + 1 + 1 + setWords + 1 + 1 + envWords + draws * 110;
   const buf = new ArrayBuffer(words * 4);
   const u = new Uint32Array(buf), f = new Float32Array(buf);
-  u[0] = magic; u[1] = 11; u[2] = words; u[3] = frame;
+  u[0] = magic; u[1] = 12; u[2] = words; u[3] = frame;
   for (let i = 0; i < 4; i++) { f[4 + i * 5] = 1; f[20 + i * 5] = 1; }   // view and lens: identity
   f[39] = 1;
   u[40] = o.tone ?? 0; f[41] = 1; f[46] = 1; f[47] = 2;   // the tone mapping (none), exposure 1; no fog
@@ -70,6 +72,7 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
   if (lit) {
     u[at] = 1; f[at + 1] = 0.5; f[at + 2] = 0.5; f[at + 3] = 0.5; at += 44;                       // ambient
     u[at] = 2; f[at + 1] = 2; f[at + 2] = 2; f[at + 3] = 2; f[at + 4] = 1; f[at + 5] = 1; f[at + 6] = 1; at += 44;   // directional
+    for (let k = 0; k < points; k++) { u[at] = 5; f[at + 1] = 1; f[at + 7] = k; f[at + 9] = 2; at += 44; }   // point lights, no distance, decay 0
   }
   u[at++] = texture ? 1 : 0;
   if (texture) {
@@ -142,7 +145,7 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     f[at + 20] = 2; f[at + 21] = 2; f[at + 22] = 2;      // its light, over 1
     f[at + 29] = 1; f[at + 33] = 1; f[at + 39] = 1; f[at + 43] = 1;
     noMaps(f, at);
-    at += 101;
+    at += 110;
   }
   u[at++] = envFreed.length;
   for (const e of envFreed) u[at++] = e;
@@ -150,7 +153,7 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
   u[at] = o.back ?? 0; f[at + 2] = o.blur ?? 0; f[at + 3] = 1; f[at + 4] = 1; f[at + 8] = 1; f[at + 12] = 1; at += 13;   // the background
   u[at++] = draws;
   for (let d = 0; d < draws; d++) {
-    u[at] = id; u[at + 1] = o.material ?? (lit ? 2 : map || pointMesh ? 3 : 1); u[at + 2] = (lit ? 2 : 0) | (o.flags ?? 0); f[at + 3] = 1;
+    u[at] = id; u[at + 1] = o.material ?? (lit ? 2 : map || pointMesh ? 3 : 1); u[at + 2] = (lit && !o.plain ? 2 : 0) | (o.flags ?? 0); f[at + 3] = 1;
     for (let i = 0; i < 4; i++) f[at + 4 + i * 5] = 1;
     f[at + 4 + 12] = d;  // each draw moved along x
     if (lit || map) { f[at + 20] = 1; f[at + 21] = 1; f[at + 22] = 1; f[at + 23] = 1; }   // white, roughness 1
@@ -162,7 +165,8 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
     u[at + 48] = o.normalMap ?? 0;
     u[at + 86] = o.own ?? 0;
     u[at + 97] = o.mapping ?? 0; u[at + 98] = o.combine ?? 0; f[at + 99] = o.reflectivity ?? 1;
-    at += 101;
+    u[at + 101] = o.displace ?? 0; f[at + 108] = o.dscale ?? 1;
+    at += 110;
   }
   return new Uint8Array(buf);
 }
@@ -170,13 +174,16 @@ function batch(frame: number, withMesh: boolean, draws: number, o: Opts = {}): U
 // A draw's version 7 words (48 to 85): no normal, roughness, metalness,
 // occlusion or emissive map, each its uv matrix the identity, the normal
 // scale 1, the occlusion's intensity 1; version 9's (86 to 96): no
-// environment of its own, intensity 1, no turn; and version 11's (97 to
-// 100): no envMap mapping, multiply, reflectivity 1, refraction ratio 0.98.
+// environment of its own, intensity 1, no turn; version 11's (97 to 100):
+// no envMap mapping, multiply, reflectivity 1, refraction ratio 0.98; and
+// version 12's (101 to 109): no displacement map, its uv matrix the
+// identity, scale 1, bias 0.
 function noMaps(f: Float32Array, at: number) {
   for (const m of [48, 57, 64, 71, 79]) { f[at + m + 1] = 1; f[at + m + 5] = 1; }
   f[at + 55] = 1; f[at + 56] = 1; f[at + 78] = 1;
   f[at + 87] = 1; f[at + 88] = 1; f[at + 92] = 1; f[at + 96] = 1;
   f[at + 99] = 1; f[at + 100] = 0.98;
+  f[at + 102] = 1; f[at + 106] = 1; f[at + 108] = 1;
 }
 
 const line = (s: { frame: number; meshes: number; vertices: number; triangles: number; draws: number; batches: number; drawn: boolean }) =>
@@ -328,6 +335,19 @@ refused("an envMap combine of 3", () => gfx.submit(mirrored, batch(2, false, 1, 
 refused("an envMap mapping reading a PMREM", () => gfx.submit(mirrored, batch(2, false, 1, { material: 4, texture: gif, textureFlags: 257, envs: [4], envSource: 5, own: 4, mapping: 1 })));
 print(`gfx version 11, after the refusals ${line(gfx.stats(mirrored))}, ${envs(gfx.stats(mirrored))}`);
 gfx.free(mirrored);
+// Version 12: a displacement map on the standard material (texture 5, its
+// anisotropy 16 in its flags' bits 16 to 20), under three point lights; and
+// the refusals.
+const displaced = gfx.scene(64, 64);
+gfx.submit(displaced, batch(1, true, 1, { lit: true, coloured: false, plain: true, texture: gif, textureFlags: 16 << 16, displace: 5, dscale: 2.4, pointLights: 3 }));
+print(`gfx a displacement map ${line(gfx.stats(displaced))}`);
+refused("a displacement map on the basic material", () => gfx.submit(displaced, batch(2, false, 1, { material: 3, displace: 5 })));
+refused("a displacement map not there", () => gfx.submit(displaced, batch(2, false, 1, { lit: true, coloured: false, plain: true, displace: 6 })));
+refused("a displacement scale not a number", () => gfx.submit(displaced, batch(2, false, 1, { lit: true, coloured: false, plain: true, displace: 5, dscale: NaN })));
+refused("an anisotropy of 17", () => gfx.submit(displaced, batch(2, false, 1, { lit: true, coloured: false, plain: true, texture: gif, textureFlags: 17 << 16 })));
+refused("a fourth point light", () => gfx.submit(displaced, batch(2, false, 1, { lit: true, coloured: false, plain: true, pointLights: 4 })));
+print(`gfx version 12, after the refusals ${line(gfx.stats(displaced))}`);
+gfx.free(displaced);
 print(`gfx after the refusals ${line(gfx.stats(scene))}`);
 const textured = gfx.scene(64, 64);
 gfx.submit(textured, batch(1, true, 1, { texture: gif, map: 5 }));

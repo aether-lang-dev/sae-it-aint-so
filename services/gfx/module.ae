@@ -375,11 +375,11 @@ stop(h: ptr) {
 // the ids it frees. So an unsent batch is dropped only when the next one for
 // its scene leaves the helper as it would have been with both (coalesce).
 
-// ae3d.batch's layout (version 11, ae3d's src/ae3d/batch/module.ae), as much
+// ae3d.batch's layout (version 12, ae3d's src/ae3d/batch/module.ae), as much
 // of it as finding the sections takes.
 const B_HEADER_WORDS = 48
 const B_LIGHT_WORDS = 44
-const B_DRAW_WORDS = 101
+const B_DRAW_WORDS = 110
 const B_ENV_HEAD_WORDS = 13
 const B_GAIN_MAP = 16              // a texture's flag: GAIN_WORDS more words before the file
 const B_GAIN_WORDS = 11

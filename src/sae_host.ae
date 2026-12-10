@@ -7476,18 +7476,18 @@ const GFX_VERTICES_MAX = 1048576
 const GFX_DRAWS_MAX = 4096
 const GFX_BATCH_MAX = 16777216
 const GFX_MAGIC = 826426689        // "AEB1"
-const GFX_VERSION = 11
+const GFX_VERSION = 12
 const GFX_HEADER_WORDS = 48         // ... clear[4], tone mapping, exposure, fog, its colour[3], near, far (a FogExp2's density, 0)
 const GFX_FOG_EXP2 = 2             // the fog: 0 none, 1 three.js's Fog, 2 its FogExp2 (version 10)
 const GFX_LIGHT_WORDS = 44
 const GFX_LIGHTS_MAX = 8           // a batch's: 4 directional, 2 spot, 2 point and 1 hemisphere at most,
 const GFX_DIRECTIONAL_MAX = 4      //   2 of them casting shadows or projecting maps
 const GFX_SPOT_MAX = 2
-const GFX_POINT_MAX = 2
+const GFX_POINT_MAX = 3
 const GFX_HEMISPHERE_MAX = 1
 const GFX_SLOTS_MAX = 2
 const GFX_SHADOW_SIDE_MAX = 4096   // a shadow map's width and height
-const GFX_DRAW_WORDS = 101
+const GFX_DRAW_WORDS = 110
 const GFX_SETS_MAX = 256           // a page's live instance sets, over all its scenes
 const GFX_INSTANCES_MAX = 131072   // a page's live instances (three.js's InstancedMesh), over all its scenes
 const GFX_INST_MATRICES = 1        // an instance set's parts: its matrices (16 words an instance),
@@ -7512,6 +7512,7 @@ const GFX_PIXELS_SIDE_MAX = 8192   // a texture of pixels' width and height (ae3
 const GFX_DRAW_ENV = 86            // a draw's own environment's words (three.js's material.envMap): GFX_ENV_SCENE_WORDS of them
 const GFX_DRAW_ENVMAP = 97         // version 11: a Lambert's or Phong's own envMap, its mapping (0 none, 1 CubeReflectionMapping,
                                    //   2 CubeRefractionMapping), combine (0 Multiply, 1 Mix, 2 Add), reflectivity, refractionRatio
+const GFX_DRAW_DISPLACE = 101      // version 12: a displacement map, its texture's id, its uv rows[6], scale, bias
 const GFX_MAPS_AT = 48             // a draw's words for its normal, roughness, metalness, occlusion and emissive maps
 const GFX_MATERIALS = 6            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
                                    //   5: webgl_lights_hemisphere's sky (ae3d's hand-made copy of that one ShaderMaterial), 6: its MeshPhongMaterial
@@ -7522,7 +7523,10 @@ const GFX_TEXTURES_MAX = 64        // a scene's live textures
 const GFX_TEXTURE_FLAGS = 1023     // a texture's flags: 1 its colours are sRGB, 2 read without mipmaps, 4 magnified to the nearest texel,
                                    //   8 read flipped (flipY false), 16 an Ultra HDR image, 32 kept as half floats (with 16),
                                    //   64, 128 held at its edges across, up, 256 a cube texture (with no other but 1),
-                                   //   512 pixels (not with 16, 32 or 256)
+                                   //   512 pixels (not with 16, 32 or 256); bits 16 to 20 (version 12): its
+                                   //   anisotropy, three.js's texture.anisotropy, at most GFX_ANISOTROPY_MAX
+const GFX_ANISOTROPY_SHIFT = 16
+const GFX_ANISOTROPY_MAX = 16
 const GFX_FLAGS = 511              // 1 both sides, 2 the mesh's colours, 4 its back side only, 8 casts shadows,
                                    //   16 receives them, 32 not tone mapped, 64 not fogged, 128 blended over
                                    //   (three.js's NormalBlending), 256 added (its AdditiveBlending)
@@ -7989,7 +7993,7 @@ gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
     }
     // The maps: the colour map and alpha map (any material but the normal
     // and the sky), the normal, occlusion and emissive maps (the standard,
-    // Lambert and Phong), the roughness and metalness maps (the standard),
+    // Lambert and Phong; and, version 12, the displacement map), the roughness and metalness maps (the standard),
     // each a texture the scene has that is not an Ultra HDR image's light,
     // none on a coloured mesh; the normal scale, occlusion intensity and
     // the maps' uv rows numbers.
@@ -8003,7 +8007,14 @@ gfx_draw_refusal_(s: *GfxScene, b: ptr, d: int, what: string) -> string {
     if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT + 16, standard, coloured, id, "a metalness map", what) }
     if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT + 23, lit, coloured, id, "an occlusion map", what) }
     if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_MAPS_AT + 31, lit, coloured, id, "an emissive map", what) }
+    if mwhy == "" { mwhy = gfx_map_refusal_(s, b, d + GFX_DRAW_DISPLACE, lit, coloured, id, "a displacement map", what) }
     if mwhy != "" { return mwhy }
+    // The displacement map's uv rows, scale and bias (version 12) numbers.
+    q = GFX_DRAW_DISPLACE + 1
+    while q < GFX_DRAW_WORDS {
+        if !gfx_number_(b, d + q) { return "${what}'s displacement map's uv rows, scale or bias are not numbers" }
+        q = q + 1
+    }
     q = GFX_MAPS_AT
     while q < GFX_DRAW_ENV {
         if q != GFX_MAPS_AT && q != GFX_MAPS_AT + 9 && q != GFX_MAPS_AT + 16 && q != GFX_MAPS_AT + 23 && q != GFX_MAPS_AT + 31 && !gfx_number_(b, d + q) {
@@ -8092,6 +8103,8 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
         if tid == 0 { return "gfx.submit: texture ${k} has id 0" }
         if tn == 0 || tn > (GFX_BATCH_MAX as long) { return "gfx.submit: texture ${tid} has ${tn} bytes" }
         tf = gfx_w_(b, at + 2)
+        if (tf >> GFX_ANISOTROPY_SHIFT) > (GFX_ANISOTROPY_MAX as long) { return "gfx.submit: texture ${tid}'s anisotropy ${tf >> GFX_ANISOTROPY_SHIFT}, over ${GFX_ANISOTROPY_MAX}" }
+        tf = tf & 65535
         if tf > (GFX_TEXTURE_FLAGS as long) { return "gfx.submit: texture ${tid}'s flags ${tf}" }
         thead = 3 as long
         if (tf & (GFX_GAIN_MAP as long)) != 0 { thead = (3 + GFX_GAIN_WORDS) as long }

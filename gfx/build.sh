@@ -5,9 +5,12 @@
 #   gfx/build.sh                         # against the sibling checkout ../ae3d
 #   AE3D_DIR=/path/to/ae3d gfx/build.sh  # against another (a worktree of a branch)
 #
-# ae3d needs ae3d.batch at version 11 (a Lambert's or Phong's own envMap, a
-# cube texture reflected or refracted and mixed in by its combine,
-# aether-lang-dev/ae3d#1397, on ae3d main; version 10, three.js's FogExp2, and textures of
+# ae3d needs ae3d.batch at version 12 (a displacement map on the standard,
+# Lambert and Phong materials, an orthographic camera's view direction, a texture's anisotropy,
+# three point lights, aether-lang-dev/ae3d PR feat/batch-displacement, branch
+# feat/batch-displacement until it merges; version 11, a Lambert's or
+# Phong's own envMap, a cube texture reflected or refracted and mixed in by
+# its combine, was aether-lang-dev/ae3d#1397; version 10, three.js's FogExp2, and textures of
 # pixels sent as they are: a DataTexture's, a CanvasTexture's, was aether-lang-dev/ae3d
 # #1229; version 9, cube textures, environments of one,
 # a draw's own environment, was aether-lang-dev/ae3d#1227;
@@ -37,10 +40,10 @@ if [ ! -f "$AE3D_DIR/src/ae3d/batch/module.ae" ]; then
     echo "gfx/build.sh: $AE3D_DIR has no ae3d.batch (aether-lang-dev/ae3d#1102); set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
-if ! grep -q '^const VERSION = 11$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const HEADER_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
-   ! grep -q '^const DRAW_WORDS = 101$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const ENV_HEAD_WORDS = 13 ' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
+if ! grep -q '^const VERSION = 12$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const HEADER_WORDS = 48$' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
+   ! grep -q '^const DRAW_WORDS = 110$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const ENV_HEAD_WORDS = 13 ' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
    ! grep -q '^const BACKGROUND_WORDS = 13 ' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
-    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 11 with a 48-word header, 101-word draws, 13-word environments and a 13-word background, which sae checks pages' batches against; set AE3D_DIR to an ae3d checkout with it" >&2
+    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 12 with a 48-word header, 110-word draws, 13-word environments and a 13-word background, which sae checks pages' batches against; set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
 if [ ! -f "$AE3D_DIR/deps/aephysics/aether.toml" ]; then
