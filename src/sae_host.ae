@@ -7515,7 +7515,7 @@ const GFX_DRAW_ENVMAP = 97         // version 11: a Lambert's or Phong's own env
 const GFX_DRAW_DISPLACE = 101      // version 12: a displacement map, its texture's id, its uv rows[6], scale, bias
 const GFX_DRAW_PHYSICAL = 110      // version 13: the physical material's words (three.js's MeshPhysicalMaterial): four
 const GFX_PHYSICAL_WORDS = 56      //   slots (a texture's id, its uv rows[6]), the clearcoat's, sheen's and specular's
-const GFX_PHYSICAL_SLOTS = 4       //   numbers and their maps' slots, and the transmission's (0: not drawn yet)
+const GFX_PHYSICAL_SLOTS = 4       //   numbers and their maps' slots, and the transmission's (a transmissive draw's fourth slot empty)
 const GFX_SLOT_WORDS = 7
 const GFX_MAPS_AT = 48             // a draw's words for its normal, roughness, metalness, occlusion and emissive maps
 const GFX_MATERIALS = 7            // 1: three.js's MeshNormalMaterial, 2: its MeshStandardMaterial, 3: its MeshBasicMaterial (and LineBasicMaterial), 4: its MeshLambertMaterial,
@@ -7865,8 +7865,10 @@ gfx_map_refusal_(s: *GfxScene, b: ptr, m: int, takes: bool, coloured: bool, mid:
 // numbers; each map naming a slot with a texture (1 to 4) or none (0); the
 // clearcoat, its roughness, the sheen's roughness and the specular
 // intensity 0 to 1, the sheen's and specular colours at least 0, the ior 1
-// to 2.333 (three.js's range); and the transmission's words 0 (ae3d does
-// not draw one yet).
+// to 2.333 (three.js's range); the transmission 0 to 1, the thickness,
+// attenuation distance and attenuation colour at least 0, and a
+// transmissive draw's fourth slot empty (ae3d binds its transmission
+// target in that slot's unit).
 gfx_physical_refusal_(s: *GfxScene, b: ptr, at: int, physical: bool, coloured: bool, mid: long, what: string) -> string {
     hide fs, os, client, net, lower, pagegrants, env_, fetch_, load_, go_, run_nav_, page_new_, page_free_, page_run_, browser_new_, build_chrome_, set_status_, sae_main, engine_new_, engine_eval_, engine_dispose_
     if !physical {
@@ -7897,9 +7899,9 @@ gfx_physical_refusal_(s: *GfxScene, b: ptr, at: int, physical: bool, coloured: b
         if slot > 0 && gfx_w_(b, at + ((slot as int) - 1) * GFX_SLOT_WORDS) == 0 { return "${what}'s physical map at word ${maps[k]} names slot ${slot}, which has no texture" }
         k = k + 1
     }
-    floats = [28, 29, 33, 34, 35, 36, 37, 38, 41, 42, 43, 44, 45]
+    floats = [28, 29, 33, 34, 35, 36, 37, 38, 41, 42, 43, 44, 45, 48, 50, 52, 53, 54, 55]
     k = 0
-    while k < 13 {
+    while k < 19 {
         if !gfx_number_(b, at + floats[k]) { return "${what}'s physical word ${floats[k]} is not a number" }
         k = k + 1
     }
@@ -7917,11 +7919,14 @@ gfx_physical_refusal_(s: *GfxScene, b: ptr, at: int, physical: bool, coloured: b
     }
     ior = mem.get_float32(b, (at + 41) * 4)
     if !(ior >= 1.0 && ior <= 2.333) { return "${what}'s ior ${ior} is not 1 to 2.333" }
-    q = 48
-    while q < GFX_PHYSICAL_WORDS {
-        if gfx_w_(b, at + q) != 0 { return "${what} has transmission words, which ae3d.batch does not draw yet" }
-        q = q + 1
+    tr = mem.get_float32(b, (at + 48) * 4)
+    if !(tr >= 0.0 && tr <= 1.0) { return "${what}'s transmission ${tr} is not 0 to 1" }
+    k = 50
+    while k < GFX_PHYSICAL_WORDS {
+        if k != 51 && mem.get_float32(b, (at + k) * 4) < 0.0 { return "${what}'s thickness, attenuation distance or attenuation colour is under 0" }
+        k = k + 1
     }
+    if tr > 0.0 && gfx_w_(b, at + 3 * GFX_SLOT_WORDS) != 0 { return "${what} is transmissive and has a texture in slot 4, whose unit the transmission target takes" }
     return ""
 }
 
@@ -8522,6 +8527,7 @@ gfx_refusal_(p: *Page, s: *GfxScene, b: ptr, n: int) -> string {
             if (gfx_w_(b, d + 2) & ((GFX_CASTS + GFX_RECEIVES) as long)) != 0 { return "gfx.submit: environment ${eid}'s draw ${q} casts or receives a shadow" }
             if (gfx_w_(b, d + 2) & (GFX_ADDITIVE_BLENDING as long)) != 0 { return "gfx.submit: environment ${eid}'s draw ${q} adds; an environment's draws do not" }
             if gfx_w_(b, d + GFX_DRAW_ENV) != 0 { return "gfx.submit: environment ${eid}'s draw ${q} has an environment of its own; an environment's draws do not" }
+            if gfx_w_(b, d + 1) == 7 && mem.get_float32(b, (d + GFX_DRAW_PHYSICAL + 48) * 4) > 0.0 { return "gfx.submit: environment ${eid}'s draw ${q} is transmissive; an environment's draws are not" }
             q = q + 1
         }
         at = d_at + 1 + (ed as int) * GFX_DRAW_WORDS

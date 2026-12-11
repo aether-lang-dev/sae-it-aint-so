@@ -11,9 +11,13 @@ below:** `gfx.scene`, `gfx.submit`, `gfx.view`, `gfx.stats`, `gfx.free`
 material 7, its clearcoat (its map, roughness map and normal map), sheen
 (colour and roughness maps) and specular (ior, intensity, colour and their
 maps) drawn as three.js's meshphysical.glsl.js draws them, its maps in four
-slots a draw names (a texture and its uv matrix each), its transmission's
-words there and refused unless 0 (no transmission pass yet), its draws grown
-to 166 words; cubes of pixels, of bytes or half floats, as
+slots a draw names (a texture and its uv matrix each), and its
+transmission (transmission, thickness, their maps, attenuation distance and
+colour: no new version, the words were there from the start), drawn through
+three.js's transmission pass, which the helper makes (a target of the
+background and the opaque draws, and a double-sided draw's back faces;
+aether-lang-dev/ae3d#1433; a transmissive draw's maps take three slots,
+the fourth's unit the target's), its draws grown to 166 words; cubes of pixels, of bytes or half floats, as
 HDRCubeTextureLoader's CubeTexture of DataTextures is, and a cube texture
 read without mipmaps; version 12, on ae3d main since aether-lang-dev/ae3d#1411: a displacement map on the standard, Lambert and
 Phong materials, each vertex moved along its normal by it as three.js's

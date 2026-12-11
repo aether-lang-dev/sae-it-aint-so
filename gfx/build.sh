@@ -8,7 +8,9 @@
 # ae3d needs ae3d.batch at version 13 (three.js's MeshPhysicalMaterial: its
 # clearcoat, sheen and specular, their maps in four slots a draw; cubes of
 # pixels, of half floats, read without mipmaps, as HDRCubeTextureLoader makes
-# one; aether-lang-dev/ae3d#1418, on ae3d main; version 12, a
+# one; aether-lang-dev/ae3d#1418, on ae3d main; and, with no new version,
+# its transmission, drawn through three.js's transmission pass,
+# aether-lang-dev/ae3d#1433, which sae's checks now take; version 12, a
 # displacement map on the standard,
 # Lambert and Phong materials, an orthographic camera's view direction, a texture's anisotropy,
 # three point lights, was aether-lang-dev/ae3d#1411; version 11, a Lambert's or
@@ -47,6 +49,10 @@ if ! grep -q '^const VERSION = 13$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! gr
    ! grep -q '^const DRAW_WORDS = 166$' "$AE3D_DIR/src/ae3d/batch/module.ae" || ! grep -q '^const ENV_HEAD_WORDS = 13 ' "$AE3D_DIR/src/ae3d/batch/module.ae" ||
    ! grep -q '^const BACKGROUND_WORDS = 13 ' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
     echo "gfx/build.sh: $AE3D_DIR's ae3d.batch is not version 13 with a 48-word header, 166-word draws, 13-word environments and a 13-word background, which sae checks pages' batches against; set AE3D_DIR to an ae3d checkout with it" >&2
+    exit 2
+fi
+if ! grep -q '^batch_transmission_passes' "$AE3D_DIR/src/ae3d/batch/module.ae"; then
+    echo "gfx/build.sh: $AE3D_DIR's ae3d.batch refuses a transmission (no transmission pass: aether-lang-dev/ae3d#1433), which sae's checks take; set AE3D_DIR to an ae3d checkout with it" >&2
     exit 2
 fi
 if [ ! -f "$AE3D_DIR/deps/aephysics/aether.toml" ]; then
