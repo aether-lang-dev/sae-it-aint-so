@@ -10,7 +10,7 @@
 # pixels, of half floats, read without mipmaps, as HDRCubeTextureLoader makes
 # one; aether-lang-dev/ae3d#1418, on ae3d main; and, with no new version,
 # its transmission, drawn through three.js's transmission pass,
-# aether-lang-dev/ae3d#1433, which sae's checks now take; version 12, a
+# aether-lang-dev/ae3d#1433 (on ae3d main, d8c3ef5c), which sae's checks now take; version 12, a
 # displacement map on the standard,
 # Lambert and Phong materials, an orthographic camera's view direction, a texture's anisotropy,
 # three point lights, was aether-lang-dev/ae3d#1411; version 11, a Lambert's or

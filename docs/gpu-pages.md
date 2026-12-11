@@ -16,7 +16,7 @@ transmission (transmission, thickness, their maps, attenuation distance and
 colour: no new version, the words were there from the start), drawn through
 three.js's transmission pass, which the helper makes (a target of the
 background and the opaque draws, and a double-sided draw's back faces;
-aether-lang-dev/ae3d#1433; a transmissive draw's maps take three slots,
+aether-lang-dev/ae3d#1433, on ae3d main d8c3ef5c; a transmissive draw's maps take three slots,
 the fourth's unit the target's), its draws grown to 166 words; cubes of pixels, of bytes or half floats, as
 HDRCubeTextureLoader's CubeTexture of DataTextures is, and a cube texture
 read without mipmaps; version 12, on ae3d main since aether-lang-dev/ae3d#1411: a displacement map on the standard, Lambert and
