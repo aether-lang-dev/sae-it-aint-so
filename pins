@@ -231,7 +231,10 @@
 # (aether-ui 1cb4c82e); src/sae_host.ae uses both, and NO_WIDGET as a
 # module-level const of a distinct type needs aether#4003, first released in
 # 0.974.0. Verified: see the commit.
-AE_PIN=0.974.0
+# 0.984.0 (2026-12-12): a tracking move, no new primitive needed and no source change.
+# 0.978.0's E0200 (a pointer-bound local re-bound to a string) fires nowhere in sae.
+# Verified: see the commit.
+AE_PIN=0.984.0
 
 # aeb release. v0.325 is the first tag with what sae needs: b0cc057 gives each
 # aether_source its own object (sae compiles ~170 `module.ae` files), and
