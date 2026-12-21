@@ -236,7 +236,11 @@
 # Verified: see the commit.
 # 0.985.0 (2026-12-13): a tracking move again, no new primitive needed and no source change.
 # Verified: see the commit.
-AE_PIN=0.985.0
+# 0.1007.0 (2026-12-20): a real move. aether-ui fa1223f9 (below) declares its
+# native backend in ui/module.ae with `when target.platform`, @cflags and
+# @pkg_config, all new in 0.1007.0, and refuses any older Aether.
+# Verified: see the commit.
+AE_PIN=0.1007.0
 
 # aeb release. v0.325 is the first tag with what sae needs: b0cc057 gives each
 # aether_source its own object (sae compiles ~170 `module.ae` files), and
@@ -276,7 +280,12 @@ AE_PIN=0.985.0
 # shows SKIPPED and can fail a strict run), and javac/kotlinc/scalac/groovyc/clojure AOT
 # caches store only what the step produced; its floor is still Aether 0.967.0.
 # Verified: the build compiles (see the commit).
-AEB_REF=v0.353
+# v0.354 (2026-12-20): a real move. aeb reads a module's @cflags and
+# @pkg_config in c.program (aeb 4aab834d), so the AppKit backend `import ui`
+# brings compiles with its -fobjc-arc and GTK with gtk4/epoxy; v0.353 compiled
+# the module's .m without ARC. It also stops c.program relinking on the first
+# unchanged rebuild after a cold one. Verified: see the commit.
+AEB_REF=v0.354
 
 # Sibling checkouts, reached through the aether-ui symlink. c4858fbe adds
 # ui.timer_once and the frame clock (ui.on_frame), which sae's timers use.
@@ -453,4 +462,11 @@ AETHER_UI_URL=https://github.com/aether-lang-dev/aether-ui.git
 # words); src/sae_host.ae's set_width and vg.resize follow. Verified:
 # ./build.sh and AETHER_UI_WITH_DRIVER=1 ./build.sh on macOS (Aether
 # 0.974.0, aeb v0.351), spec_app_resize and spec_nav pass headless.
-AETHER_UI_REF=c6ab771f70d10fc763a70e1522cec8f22d7991c8
+# fa1223f9 (2026-12-20): a real move. `import ui` brings its native backend:
+# ui/module.ae names the sources, frameworks and pkg-config packages per
+# platform, and the driver is one C macro in backend/aether_ui_control.c.
+# .build.ae drops its copy of the per-OS block (which now linked the backend
+# twice: 710 duplicate symbols) and sets -DAETHER_UI_WITH_DRIVER for
+# sae-driver. Needs Aether 0.1007.0 and aeb v0.354 (above).
+# Verified: see the commit.
+AETHER_UI_REF=fa1223f9034ffce56ed6e0d705cf4e6618498eae

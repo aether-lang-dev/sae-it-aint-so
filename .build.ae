@@ -10,18 +10,15 @@ import std.os
 import std.string
 
 // The AetherUIDriver control server is opt-in, as in aether-ui: a listening
-// socket must not ship by default. AETHER_UI_WITH_DRIVER=1 links it.
+// socket must not ship by default. AETHER_UI_WITH_DRIVER=1 compiles it in:
+// aether-ui's backend/aether_ui_control.c, which `import ui` brings, serves
+// the driver when the C macro AETHER_UI_WITH_DRIVER is defined.
 // The driver build is a separate binary, sae-driver: aeb's link cache does
 // not key on the environment, so one output name for both would hand back
 // whichever was linked last.
 with_driver_() -> int {
     if string.length(os.getenv("AETHER_UI_WITH_DRIVER")) > 0 { return 1 }
     return 0
-}
-
-control_source_() -> string {
-    if with_driver_() == 1 { return "aether-ui/backend/aether_ui_test_server.c" }
-    return "aether-ui/backend/aether_ui_no_control.c"
 }
 
 // A debugging build (SAE_EXTRA_CFLAGS: AddressSanitizer, say) is a binary of
@@ -107,34 +104,14 @@ aeb(cap, os) {
             sources("src/sae_rom.c")
             sources("src/sae_prelude.c")
 
-            // Mirror aether-ui's ui_backend platform sources and flags;
-            // that builder targets aether.program rather than c.program.
-            sources(control_source_())
-            sources("aether-ui/backend/aether_ui_system_extras.c")
+            // aether-ui's native backend comes with `import ui` (aether-ui
+            // fa1223f9): its module names the sources, frameworks and
+            // pkg-config packages for this OS, and aeb compiles and links
+            // them from the generated C's header (aeb v0.354 reads the
+            // module's @cflags and @pkg_config). Only the driver switch is
+            // sae's to set.
+            if with_driver_() == 1 { cflag("-DAETHER_UI_WITH_DRIVER") }
             platform = os.platform()
-            if platform == "darwin" {
-                sources("aether-ui/backend/aether_ui_macos.m")
-                cflag("-fobjc-arc")
-                link_flag("-framework AppKit")
-                link_flag("-framework Foundation")
-                link_flag("-framework QuartzCore")
-                link_flag("-framework CoreText")
-                link_flag("-framework ImageIO")
-                link_flag("-framework OpenGL")
-            } else if platform == "linux" || platform == "freebsd" {
-                sources("aether-ui/backend/aether_ui_gtk4.c")
-                sources("aether-ui/backend/aether_ui_sni.c")
-                cflag("$(pkg-config --cflags gtk4 epoxy)")
-                link_flag("$(pkg-config --libs gtk4 epoxy)")
-            } else if platform == "windows" {
-                // Win32, 64-bit, under MSYS2's MINGW64 (aether's Windows
-                // CI environment). The system libraries follow libaether's
-                // own below, as aether-ui's ui_backend lists them.
-                sources("aether-ui/backend/aether_ui_win32.c")
-            } else {
-                print("sae: unsupported build platform ${platform}")
-                return 1
-            }
 
             // libaether's own dependencies (OpenSSL for std.http, ...),
             // as aether-ui's ui_backend gets them.
