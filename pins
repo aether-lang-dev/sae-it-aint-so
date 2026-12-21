@@ -289,7 +289,13 @@ AE_PIN=0.1010.0
 # brings compiles with its -fobjc-arc and GTK with gtk4/epoxy; v0.353 compiled
 # the module's .m without ARC. It also stops c.program relinking on the first
 # unchanged rebuild after a cold one. Verified: see the commit.
-AEB_REF=v0.354
+# v0.355 (2026-12-21): a tracking bump, no build-file change. With Aether
+# 0.1010.0's // aether-source-flags: lines, aeb compiles each @source file with
+# its own module's flags only (as ae build does), keeps the program's
+# link_flag() flags on every @source file, and an ae run from an Aether checkout
+# puts only its runtime/ and std/ on -I. Its floor is still Aether 0.967.0.
+# Verified: see the commit.
+AEB_REF=v0.355
 
 # Sibling checkouts, reached through the aether-ui symlink. c4858fbe adds
 # ui.timer_once and the frame clock (ui.on_frame), which sae's timers use.
