@@ -473,4 +473,8 @@ AETHER_UI_URL=https://github.com/aether-lang-dev/aether-ui.git
 # twice: 710 duplicate symbols) and sets -DAETHER_UI_WITH_DRIVER for
 # sae-driver. Needs Aether 0.1007.0 and aeb v0.354 (above).
 # Verified: see the commit.
-AETHER_UI_REF=fa1223f9034ffce56ed6e0d705cf4e6618498eae
+# f0962363 (2026-12-21): a tracking move. The backends define _GNU_SOURCE
+# themselves, ui_backend turns the driver on with define() (aeb v0.354), and
+# aether-ui tracks Aether 0.1010.0; sae's .build.ae does not use ui_backend,
+# so nothing here changes. Verified: see the commit.
+AETHER_UI_REF=f0962363ef75874c550419bc49c6ea4a0ade2ea8
