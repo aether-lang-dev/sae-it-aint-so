@@ -3,10 +3,16 @@
 // one place sae listens for connections.
 //
 // The rules held here (control-bus.md section 3):
-//   - loopback only (127.0.0.1), on a port the OS picks; sae never announces
-//     where it is: the courier file says;
+//   - loopback only (127.0.0.1), at the port its name stands for
+//     (services/portname: the port-calculator formula, 14919 for
+//     "spreadsheet"), so a client works the number out from the name, as it
+//     does for any other app reached at a port (decided 2026-12-21). A
+//     program that takes the port first gets nothing: it cannot open a
+//     client's frames, and its answers do not open with the key. When the
+//     port is taken, the bus does not listen and says so;
 //   - a courier key, fresh for each start, written with the address to the
-//     courier file ($APPDATA/.control-bus, mode 0600, deleted on stop), never
+//     courier file ($APPDATA/.control-bus, mode 0600, deleted on stop): what a
+//     client reads for the key (the address it can work out), never
 //     logged or shown (services/agent_auth, copied from aeo);
 //   - every request and reply sealed with it (services/secure_channel, copied
 //     from aeo): a frame without the key, a stale one or a replayed nonce is
@@ -44,8 +50,9 @@ import std.json
 import std.time (now_ms)
 import services.agent_auth
 import services.secure_channel
+import services.portname
 
-exports (new, configure, declared, request_limit, start, stop, listening, address, poll, next, answer, take_log)
+exports (new, configure, declared, request_limit, port_of_name, start, stop, listening, address, poll, next, answer, take_log)
 
 const MAX_WAITING = 8
 
@@ -117,6 +124,13 @@ request_limit(h: ptr) -> int {
     return u.max
 }
 
+// The port this bus listens at: the one its name stands for (0 when it
+// declares none).
+port_of_name(h: ptr) -> int {
+    u = h as *Bus
+    return portname.port_for(u.name)
+}
+
 listening(h: ptr) -> int {
     if h == null { return 0 }
     u = h as *Bus
@@ -137,8 +151,9 @@ start(h: ptr, app_data: string) -> string {
     u = h as *Bus
     if u.name == "" { return "control bus: this app's app.json does not declare one" }
     if u.server != null { return "" }
-    s, err = tcp.listen_on("127.0.0.1", 0)
-    if err != "" { return "control bus: ${err}" }
+    want = portname.port_for(u.name)
+    s, err = tcp.listen_on("127.0.0.1", want)
+    if err != "" { return "control bus: not listening: port ${want}, the one the name \"${u.name}\" stands for, is not free (${err})" }
     key = agent_auth.mint_secret()
     if key == "" {
         _c = tcp.tcp_server_close(s)

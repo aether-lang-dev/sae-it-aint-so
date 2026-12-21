@@ -18,6 +18,7 @@ import std.time (now_ms)
 import saedriver as b
 import uidriver
 import services.secure_channel
+import services.portname
 import busclient (courier_path_, courier_, port_of_, exchange_, request_, command_)
 
 main() {
@@ -29,6 +30,7 @@ main() {
             url, key = courier_()
             spec.assert_true(string.starts_with(url, "http://127.0.0.1:") == 1, "on loopback: ${url}")
             spec.assert_true(string.ends_with(url, "/api/sheet") == 1, "at the app's name")
+            spec.assert_eq(port_of_(url), portname.port_for("sheet"), "at the port the name stands for: ${url}")
             spec.assert_true(string.length(key) >= 20, "a key")
             if os.platform() == "windows" {
                 // The DACL, as SDDL (principals by SID, any locale): protected,
@@ -172,6 +174,20 @@ main() {
             spec.assert_true(b.wait_for_console_n("sae: control bus: listening", 2), "and serving again")
             _u2, key2 = courier_()
             spec.assert_true(key2 != "", "a new key")
+        }
+        spec.it("the port taken by another program: the bus does not listen, says so, and writes no file") callback {
+            port = portname.port_for("sheet")
+            b.click("stop")
+            spec.assert_true(b.wait_for_console_n("sae: control bus: stopped", 2), "stopped")
+            squatter, serr = tcp.listen_on("127.0.0.1", port)
+            spec.assert_str_eq(serr, "", "the spec holds port ${port}")
+            b.click("serve")
+            spec.assert_true(b.wait_for_console("sae: control bus: not listening: port ${port}, the one the name \"sheet\" stands for, is not free"), "said why")
+            spec.assert_eq(fs.exists(courier_path_()), 0, "no courier file")
+            spec.assert_eq(string.contains(uidriver.get_body("/windows"), "control bus on"), 0, "the title plain")
+            if squatter != null { _c = tcp.tcp_server_close(squatter) }
+            b.click("serve")
+            spec.assert_true(b.wait_for_console_n("sae: control bus: listening", 3), "listening once the port is free")
         }
     }
     return spec.run_summary(fw)

@@ -481,7 +481,8 @@ service touches files, and each of its operations runs inside Aether's
 - `bus.serve(handler)` and `bus.stop()`: an app declaring
   `capabilities.controlBus` may be driven by other programs on the same
   machine, while the person has started it with `--control-bus`: loopback
-  only, a per-launch courier key in `$APPDATA/.control-bus`, every request
+  only, at the port its bus name stands for (the port-calculator formula:
+  14919 for `spreadsheet`), a per-launch courier key in `$APPDATA/.control-bus`, every request
   and reply sealed with it (after aeo's agent channel; docs/control-bus.md).
   Other programs send commands with `target/sae-bus <app name> <command>`
   (`tools/saebus.ae`), which does the finding and sealing. The spreadsheet

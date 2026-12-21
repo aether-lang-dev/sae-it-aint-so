@@ -138,14 +138,29 @@ being done.
      --control-bus`, as the Tauri app does, or a toggle in the app's window.
    - Without that, `bus.serve` resolves but nothing listens, and the
      console says so once.
-3. **The local machine, and a port nobody chose.**
-   - sae binds `127.0.0.1` (and `::1`), never `0.0.0.0`.
-   - It binds port 0, so the OS picks a free port. That only stops another
-     program from taking a known port first; it is not what keeps anyone
-     out. The courier key is (rule 4).
-   - sae never announces where it is. It writes the address and the key to
-     the courier file (rule 4), and a client reads them there: aeo's "the
-     contained never self-addresses".
+3. **The local machine, at the port the bus's name stands for** (changed
+   2026-12-21; until then a port nobody chose, below).
+   - sae binds `127.0.0.1`, never `0.0.0.0`.
+   - It binds the port `controlBus.name` stands for by the port-calculator
+     formula (`services/portname`; RexxAE's `PORT_FOR`): 14919 for
+     `spreadsheet`. A client works the number out from the name, as it does
+     for any other app reached at a port (RexxAE's Draw at `port:draw`), so
+     from outside a sae app and a program of its own look alike.
+   - The port is not what keeps anyone out; the courier key is (rule 4). A
+     program that takes the port first gets nothing: it cannot open a
+     client's frames, and its answers do not open with the key, so the
+     client says so (rule 5). What it can do is keep the bus from
+     listening: sae then says `control bus: not listening: port N, the one
+     the name "X" stands for, is not free`, writes no courier file, and
+     leaves the title plain (`spec_app_bus`). Two names that stand for the
+     same port (the formula has 64k values) meet the same way.
+   - The courier file (rule 4) still holds the address as well as the key,
+     so a client that reads it for the key can check the two agree.
+   - Until 2026-12-21 sae bound port 0 and wrote the OS's choice to the
+     courier file, which a client read to find it (aeo's "the contained
+     never self-addresses"). That stopped a squatter keeping the bus from
+     listening, at the price of every client looking the app up by name;
+     the ask that changed it is `asks/control-bus-at-a-named-port.md`.
 4. **A courier key, delivered by a file, never shown** (after aeo's
    `lib/agent_auth`: the 1970s bank key courier, not PKI).
    - A fresh secret from the OS's generator for each launch, dying with it.
@@ -154,7 +169,9 @@ being done.
    - Delivered out of band: `$APPDATA/.control-bus` (mode `0600`, replaced
      atomically, deleted on exit) holds the address and the key. The file
      is the courier; the operating system's file permissions say who may
-     read it. A client on another account cannot.
+     read it. A client on another account cannot. Since 2026-12-21 a
+     client needs it for the key only: the address it can work out (rule
+     3).
    - Never logged, never in argv or the environment, never in the window.
    - Checked in constant time, fail-closed (no key, no access).
 5. **Every request and reply sealed** (aeo's `lib/secure_channel`).
@@ -331,6 +348,14 @@ program drive an app, which is what the ARexx comparison is about.
    yes.** The same sealed wire, the key carried to the other machine out of
    band (as aeo does), sae binding an address the person names; TLS with a
    pinned certificate only if clients we do not write must connect.
+7. **The port, and where the key comes from** (asks/control-bus-at-a-named-port.md,
+   from RexxAE). **Decided (Paul, 2026-12-21):** the bus listens at the port
+   its name stands for (rule 3), not port 0; the key stays in the courier
+   file, fresh at each launch (rule 4), rather than a key reference in the
+   environment. The wire is unchanged: a request at a time, nothing kept
+   between requests. A Rexx client keeps its own variables and gets `RC` and
+   `RESULT` back from each request (RexxAE's `rexx repl`), so the app keeps
+   no session.
 
 ## The ui channel (2026-10-18)
 

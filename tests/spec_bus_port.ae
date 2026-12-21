@@ -1,0 +1,25 @@
+// The control bus's port, worked out from its name (services/portname, the
+// port-calculator formula): the values RexxAE's PORT_FOR gives and Draw
+// listens at, case and Unicode normalisation folded. No window.
+//
+//   ae run tests/spec_bus_port.ae          (from sae's root)
+import std.spec
+import services.portname
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "the port a bus name stands for") {
+        spec.it("the formula's values, as RexxAE's PORT_FOR") callback {
+            spec.assert_eq(portname.port_for("spreadsheet"), 14919, "spreadsheet")
+            spec.assert_eq(portname.port_for("draw"), 40406, "draw")
+        }
+        spec.it("case folded, so Spreadsheet is spreadsheet") callback {
+            spec.assert_eq(portname.port_for("Spreadsheet"), portname.port_for("spreadsheet"), "folded")
+        }
+        spec.it("never under 1024, and 0 for no name") callback {
+            spec.assert_true(portname.port_for("sheet") >= 1024, "sheet")
+            spec.assert_eq(portname.port_for(""), 0, "empty")
+        }
+    }
+    return spec.run_summary(fw)
+}

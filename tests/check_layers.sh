@@ -38,7 +38,9 @@ expect_imports services/documents/module.ae \
 expect_imports services/clipboard/module.ae \
     "import ui (clipboard_read, clipboard_write)|import std.string"
 expect_imports services/bus/module.ae \
-    "import std.tcp|import std.fs|import std.list|import std.string|import std.strarr|import std.json|import std.time (now_ms)|import services.agent_auth|import services.secure_channel"
+    "import std.tcp|import std.fs|import std.list|import std.string|import std.strarr|import std.json|import std.time (now_ms)|import services.agent_auth|import services.secure_channel|import services.portname"
+expect_imports services/portname/module.ae \
+    "import std.string|import std.unicode"
 expect_imports services/backend/module.ae \
     "import std.os|import std.io (fd_close)|import std.ipc|import std.list|import std.string|import std.json|import std.sandbox|import services.frames"
 expect_imports services/gfx/module.ae \

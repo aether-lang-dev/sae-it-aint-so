@@ -1,0 +1,34 @@
+// services/portname — the port a name stands for, by the port-calculator
+// formula (https://github.com/paul-hammant/port-calculator): the CRC-16/ARC
+// of the UTF-8 bytes of nfc(lower(nfc(name))), lower being Unicode's simple
+// lowercase mapping one code point at a time, plus 1024 when that is under
+// 1024. The control bus listens at port_for(controlBus.name)
+// (docs/control-bus.md, rule 3), so a client works the number out from the
+// name, as RexxAE's PORT_FOR builtin and its `rexx` tool do; nothing is
+// written or looked up to find the app. Pure computation: no effects.
+import std.string
+import std.unicode
+
+exports (port_for)
+
+// The formula. 0 for an empty name.
+port_for(name: string) -> int {
+    if string.length(name) == 0 { return 0 }
+    composed = unicode.nfc(unicode.lower(unicode.nfc(name)))
+    n = string.length(composed)
+    c = 0
+    i = 0
+    while i < n {
+        ch = string.char_at(composed, i)
+        if ch < 0 { ch = ch + 256 }
+        c = c ^ ch
+        b = 0
+        while b < 8 {
+            if (c & 1) == 1 { c = (c >> 1) ^ 40961 } else { c = c >> 1 }
+            b = b + 1
+        }
+        i = i + 1
+    }
+    if c < 1024 { c = c + 1024 }
+    return c
+}
