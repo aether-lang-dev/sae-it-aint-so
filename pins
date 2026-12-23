@@ -244,7 +244,9 @@
 # change. 0.1010.0 compiles each module's @source files with that module's own
 # @cflags only (aether #4142); aether-ui's backend is the only module here that
 # declares any. Verified: see the commit.
-AE_PIN=0.1010.0
+# 0.1020.0 (2026-12-23): a tracking move, no new primitive needed and no source
+# change. Verified: see the commit.
+AE_PIN=0.1020.0
 
 # aeb release. v0.325 is the first tag with what sae needs: b0cc057 gives each
 # aether_source its own object (sae compiles ~170 `module.ae` files), and
@@ -295,7 +297,9 @@ AE_PIN=0.1010.0
 # link_flag() flags on every @source file, and an ae run from an Aether checkout
 # puts only its runtime/ and std/ on -I. Its floor is still Aether 0.967.0.
 # Verified: see the commit.
-AEB_REF=v0.355
+# v0.356 (2026-12-23): a tracking bump, no build-file change. Verified: see the
+# commit.
+AEB_REF=v0.356
 
 # Sibling checkouts, reached through the aether-ui symlink. c4858fbe adds
 # ui.timer_once and the frame clock (ui.on_frame), which sae's timers use.
