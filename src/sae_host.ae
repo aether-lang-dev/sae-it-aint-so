@@ -292,6 +292,7 @@ struct Page {
     wake_due: long   // the due time it is armed for
     rafs: ptr        // std.list of *PageRaf: the next frame's callbacks
     raf_batch: ptr   // the frame's callbacks while they run, else null
+    raf_last: float  // the last frame's timestamp, which the next one passes
     raf_ids: int     // the last animation-frame id handed out
     frame_sub: int   // the aether-ui on_frame subscription while rafs wait, or 0
     seq: int         // which load this is: an http reply for an older page is dropped
@@ -4388,6 +4389,10 @@ rafs_frame_(p: *Page) {
     p.rafs = list.new()
     p.raf_batch = batch
     ts = raf_now_(p.browser as *Browser)
+    // The toolkit can deliver two frames back to back (catching up after a
+    // stall), inside one unit of a coarse clock: a timestamp still rises.
+    if ts <= p.raf_last { ts = p.raf_last + 0.1 }
+    p.raf_last = ts
     n = list.size(batch)
     i = 0
     while i < n {
@@ -16291,6 +16296,7 @@ page_new_(b: *Browser, url: string, absent: string, http_scopes: string, seeks: 
     p.wake_due = 0
     p.rafs = list.new()
     p.raf_batch = null
+    p.raf_last = 0.0
     p.raf_ids = 0
     p.frame_sub = 0
     p.key_ref = 0

@@ -115,9 +115,9 @@ the top of `bus_tick_`, `backend_tick_`, `sqlite_poll_`, `http_poll_`,
 
 **Step 5.** `services/pagegrants` is `new_page`, `deny_all` and `free`, and
 holds lists as `ptr`. The list is not what the text says:
-- it holds the three environment switches aether-ui reads while it builds
+- it holds the four environment switches aether-ui reads while it builds
   widgets (`AETHER_UI_CHROME` for every `ui.btn`, `AETHER_UI_NO_ANIMATION`,
-  `AEVG_FONT`); a refused getenv reads as unset, so without them the switches
+  `AEVG_FONT`, `AETHER_UI_VG`); a refused getenv reads as unset, so without them the switches
   turned off silently (found by the audit: 2,667 refusals in one run);
 - it does not hold the app's fs roots. `services/files` resolves a page's path
   by looking at every part of it (`is_symlink` on `/home`, `/home/paul`, ...),

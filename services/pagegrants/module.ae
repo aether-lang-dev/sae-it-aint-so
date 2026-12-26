@@ -32,10 +32,10 @@ import std.string
 exports (new_page, free, deny_all)
 
 // A page's grants: its storage folder, listed, and every key in it read,
-// written and removed; and the three environment switches the toolkit reads
+// written and removed; and the four environment switches the toolkit reads
 // while it builds a page's widgets (aether-ui: ui.btn reads
 // AETHER_UI_CHROME for every button, transitions AETHER_UI_NO_ANIMATION, vg
-// AEVG_FONT). A refused getenv reads as unset, which would turn a switch off
+// AEVG_FONT and, for each live scene, AETHER_UI_VG). A refused getenv reads as unset, which would turn a switch off
 // without a word, so they are named here, and only these. `label` names the
 // page for the reader and for denial logs. The folder exists (page_new_
 // makes it) so its path resolves.
@@ -46,6 +46,7 @@ new_page(label: string, storage_dir: string) -> ptr {
         grant_env("AETHER_UI_CHROME")
         grant_env("AETHER_UI_NO_ANIMATION")
         grant_env("AEVG_FONT")
+        grant_env("AETHER_UI_VG")
     }
     return g as ptr
 }
