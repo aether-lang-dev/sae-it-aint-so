@@ -489,4 +489,8 @@ AETHER_UI_URL=https://github.com/aether-lang-dev/aether-ui.git
 # themselves, ui_backend turns the driver on with define() (aeb v0.354), and
 # aether-ui tracks Aether 0.1010.0; sae's .build.ae does not use ui_backend,
 # so nothing here changes. Verified: see the commit.
-AETHER_UI_REF=f0962363ef75874c550419bc49c6ea4a0ade2ea8
+# c717d903 (2026-12-26): a real move. vg's 2D core left aether-ui for ae2d, a
+# package of its own, here as aether-ui's submodule deps/ae2d (4859c0e8), and
+# sae reaches it through the ae2d symlink; a checkout without it does not
+# build. Verified: see the commit.
+AETHER_UI_REF=c717d903f8209e88e2436eaaf92fe239454acf8d

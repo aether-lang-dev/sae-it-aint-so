@@ -866,6 +866,11 @@ The sibling checkouts are reached through symlinks at the repo root:
 | `aether-ui` | `../aether-ui` | the toolkit; its `backend/` is compiled into sae |
 | `ui` | `aether-ui/ui` | so `import ui` resolves: aetherc looks up imports from the project root |
 | `vg` | `aether-ui/vg` | the same for AeVG (`import vg`, `import vg.live`) |
+| `ae2d` | `aether-ui/deps/ae2d/ae2d` | the 2D core vg draws with (`import ae2d.*`), aether-ui's submodule |
+
+The `aether-ui` checkout needs its submodules: `git -C ../aether-ui submodule
+update --init` (`./bootstrap.sh` does it when they are missing). Run it again
+after pulling aether-ui if the submodule moved.
 
 ```sh
 ./build.sh                     # target/build/bin/sae

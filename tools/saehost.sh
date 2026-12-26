@@ -70,7 +70,7 @@ rm -rf "$out/natives" "$out/app_natives"
 case $(uname -s) in
     MINGW*|MSYS*) export MSYS="${MSYS:+$MSYS }winsymlinks:native" ;;
 esac
-for f in src services lower aevg lib tools aether-ui ui vg pins; do
+for f in src services lower aevg lib tools aether-ui ui vg ae2d pins; do
     rm -rf "$out/$f"
     ln -s "$ROOT/$f" "$out/$f"
 done

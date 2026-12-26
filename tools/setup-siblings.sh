@@ -18,7 +18,8 @@
 #              ./build.sh then compiles against
 #   aeb        make install PREFIX=target/toolchain, with ../aether/build's
 #              `ae` on PATH (aeb's install runs ae)
-#   aether-ui  nothing to build: sae compiles its backend/ itself
+#   aether-ui  its submodules (deps/ae2d); nothing to build: sae compiles its
+#              backend/ itself
 #
 # A sibling that already exists is never touched: not fetched, not checked
 # out, not built (it may be your working copy, at whatever commit you are
@@ -145,6 +146,9 @@ if [ "$(mark_of aether)" = cloned ]; then
     set_mark aether built
 fi
 if [ "$(mark_of aether-ui)" = cloned ]; then
+    # ae2d, which aether-ui's vg draws with, is a submodule
+    run_logged "fetching aether-ui's submodules" "$LOGDIR/aether-ui.log" \
+        git -C "$PARENT/aether-ui" submodule update --init --depth 1
     set_mark aether-ui built
 fi
 if [ "$(mark_of aeb)" = cloned ]; then

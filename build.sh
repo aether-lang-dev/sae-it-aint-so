@@ -31,6 +31,12 @@ for dep in aether-ui; do
         exit 1
     }
 done
+# aether-ui's vg draws with ae2d, its submodule deps/ae2d, reached through the
+# ae2d symlink here as ui and vg are.
+[ -d "$ROOT/ae2d/" ] || {
+    echo "build.sh: ae2d/ does not resolve; run: git -C \"$ROOT/aether-ui\" submodule update --init" >&2
+    exit 1
+}
 # The page engine is contrib.quickjs, whose QuickJS amalgamation is fetched
 # into an Aether dev tree (pinned and checksummed there; `make contrib` does
 # not fetch it, and a release install ships it). Whenever the build uses a

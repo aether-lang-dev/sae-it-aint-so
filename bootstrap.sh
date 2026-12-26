@@ -43,5 +43,11 @@ clone() {
 }
 command -v git >/dev/null 2>&1 || { say "git is required"; exit 1; }
 clone aether-ui "$AETHER_UI_URL" "$AETHER_UI_REF"
+# aether-ui's submodules (ae2d, which vg draws with). In a checkout that was
+# already there too, when it has none yet; one that is there is left alone.
+if [ ! -e "$PARENT/aether-ui/deps/ae2d/aether.toml" ]; then
+    say "fetching aether-ui's submodules"
+    git -C "$PARENT/aether-ui" submodule update --init
+fi
 
 say "done; now ./build.sh"
