@@ -865,7 +865,8 @@ The sibling checkouts are reached through symlinks at the repo root:
 |---|---|---|
 | `aether-ui` | `../aether-ui` | the toolkit; its `backend/` is compiled into sae |
 | `ui` | `aether-ui/ui` | so `import ui` resolves: aetherc looks up imports from the project root |
-| `vg` | `aether-ui/vg` | the same for AeVG (`import vg`, `import vg.live`) |
+| `vg` | `aether-ui/vg` | the same for AeVG's window part (`import vg.live`) |
+| `lib/vg` | `aether-ui/deps/ae2d/vg` | AeVG's drawing layer (`import vg`), which moved into ae2d in aether-ui 324cbd29; the two `vg` folders are one package. With an older aether-ui it points at nothing, and `vg` has it all |
 | `ae2d` | `aether-ui/deps/ae2d/ae2d` | the 2D core vg draws with (`import ae2d.*`), aether-ui's submodule |
 
 The `aether-ui` checkout needs its submodules: `git -C ../aether-ui submodule

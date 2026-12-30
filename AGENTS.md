@@ -37,7 +37,7 @@ Maintainers: Paul and Nic, with Claude and Codex. Commit straight to `main`.
 | `tests/escape/` | The escape corpus: one page per attempt to get out (README "Browser security rules"); `tests/spec_escape.ae` holds each to "refused, logged once". A new browser rule is not done until its attempt is here |
 | `tests/lib/saedriver.ae` | The browser-test driver: Tsyne's TsyneBrowserTest verbs (navigate, back, forward, reload, current_url, assert_url, screenshot) plus page, vg and console queries, on aether-ui's uidriver |
 | `tests/run_spec.sh` | Starts the page server and sae-driver, runs a spec, stops both (or another repo's spec, by its path) |
-| `aether-ui`, `ui`, `vg`, `ae2d` | Symlinks into the sibling checkout `../aether-ui` (`ae2d` into its submodule `deps/ae2d`: `git -C ../aether-ui submodule update --init`); the README's "Build and run" says why each exists |
+| `aether-ui`, `ui`, `vg`, `ae2d`, `lib/vg` | Symlinks into the sibling checkout `../aether-ui` (`ae2d` and `lib/vg` into its submodule `deps/ae2d`: `git -C ../aether-ui submodule update --init`); the README's "Build and run" says why each exists |
 
 ## Adding a page-API function
 

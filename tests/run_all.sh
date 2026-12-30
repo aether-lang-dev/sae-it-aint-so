@@ -61,7 +61,7 @@ done
 # before --control-stdio failed every spec_app_channel case). The specs drive
 # sae-driver; sae is built alongside it.
 for f in target/build/bin/sae target/build/bin/sae-driver; do
-    newer=$(find -H .build.ae src services sdk lower natives aether-ui/backend aether-ui/ui aether-ui/vg aether-ui/deps/ae2d/ae2d \
+    newer=$(find -H .build.ae src services sdk lower natives aether-ui/backend aether-ui/ui aether-ui/vg aether-ui/deps/ae2d/ae2d aether-ui/deps/ae2d/vg \
         -type f -newer "$f" 2>/dev/null | head -3)
     if [ -n "$newer" ]; then
         echo "run_all.sh: $f is older than its sources (e.g. $(echo $newer | tr '\n' ' '))" >&2
